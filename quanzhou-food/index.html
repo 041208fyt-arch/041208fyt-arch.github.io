@@ -68,6 +68,39 @@ h1{font-size:16px;margin:0;flex:1;line-height:1.3}
 .routebox h3{margin:0 0 5px;font-size:14px;color:#0b5f53}
 .routebox p{margin:4px 0;font-size:12.5px;line-height:1.6;color:#333}
 .routebox button{border:0;color:#fff;font-weight:700;font-size:12.5px;border-radius:8px;padding:7px 12px;margin:5px 6px 2px 0;cursor:pointer}
+
+/* --- 2026-12-27 drawer / route numbers / labels --- */
+.mbar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.mbar::-webkit-scrollbar{display:none}
+.mbar button{flex:0 0 auto;white-space:nowrap}
+#r28.on{background:#c0392b;color:#fff}
+#r29.on{background:#2471a3;color:#fff}
+.leaflet-top.leaflet-right{top:calc(46px + env(safe-area-inset-top))}
+.leaflet-control-zoom{border:0!important;box-shadow:0 1px 5px #0004!important;border-radius:9px!important;overflow:hidden}
+.leaflet-control-zoom a{width:30px;height:30px;line-height:30px;color:#0b5f53}
+.pin{gap:3px}
+.dot{width:8px;height:8px;border:1.5px solid #fff;box-shadow:0 1px 3px #0007}
+.lab{font-size:10.5px;font-weight:650;color:#17201d;background:rgba(255,255,255,.94);border:1px solid rgba(20,40,35,.14);border-radius:5px;padding:1px 4px;box-shadow:0 1px 3px rgba(0,0,0,.28);text-shadow:0 1px 0 #fff}
+.lab.faint{opacity:.62;font-size:10px}
+.lab.off1{transform:translateY(-9px)}
+.lab.off2{transform:translateY(8px)}
+.hotelpin{display:flex;align-items:center;gap:3px;white-space:nowrap;background:#161616;color:#fff;border:2px solid #fff;border-radius:999px;padding:2px 8px 2px 6px;font-size:11px;font-weight:800;box-shadow:0 2px 7px #0007}
+.hotelpin i{width:7px;height:7px;border-radius:50%;background:#ffd166;display:block}
+.seglabel{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:800;color:#fff;border:1.5px solid #fff;border-radius:999px;padding:2px 8px 2px 2px;white-space:nowrap;box-shadow:0 2px 6px #0007;transform:translate(-50%,-50%)}
+.seglabel .segn{width:20px;height:20px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;flex:0 0 auto}
+.seglabel.active{outline:3px solid rgba(255,255,255,.75);box-shadow:0 3px 10px #0009}
+.routearrow{width:18px;height:18px;border-radius:50%;border:1.5px solid #fff;color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:900;box-shadow:0 1px 4px #0007}
+#routepanel{left:0;right:0;bottom:0;height:35dvh;max-height:82dvh;border-radius:16px 16px 0 0;padding:0;overflow:hidden;box-shadow:0 -3px 18px #0005;transition:height .22s ease}
+#routepanel.dragging{transition:none}
+#drawerhandle{height:24px;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;background:#fff}
+#drawerhandle span{width:44px;height:5px;border-radius:999px;background:#c9d4d0;display:block}
+#routecontent{height:calc(100% - 24px);overflow-y:auto;padding:0 12px calc(12px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
+#routepanel h4{font-size:14px;margin:0 0 4px}
+#routepanel .seg{display:flex;align-items:center;gap:7px;margin:11px 0 5px;font-size:13px;cursor:pointer;border-radius:8px;padding:3px 4px}
+#routepanel .seg.active{background:#eef6f3}
+#routepanel .segn{width:21px;height:21px;border-radius:50%;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;flex:0 0 auto}
+#routepanel .seg .cnt{color:#888;font-weight:600;font-size:11.5px}
+#routepanel .shop{font-size:11.5px;padding:4px 9px}
 </style></head><body>
 <header>
 <div class="htop"><h1>泉州鲤城美食 · 12月28-29日</h1><button class="mapbtn" onclick="openMap()">看地图</button></div>
@@ -83,7 +116,7 @@ h1{font-size:16px;margin:0;flex:1;line-height:1.3}
 <button id="r28" onclick="toggleRoute('d28')">28日走廊</button>
 <button id="r29" onclick="toggleRoute('d29')">29日走廊</button>
 </div>
-<div id="routepanel"></div>
+<div id="routepanel"><div id="drawerhandle" title="拖拽展开/收起"><span></span></div><div id="routecontent"></div></div>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
@@ -93,7 +126,7 @@ const PHOTOS={"你好酒店古城西街店": "data:image/jpeg;base64,/9j/4AAQSkZ
 const CORRIDORS={"d28": {"title": "28日走廊 · 西街—新华北路—中山路", "color": "#c0392b", "desc": "从你好酒店出发，沿新华北路往北、西街往东到钟楼/东街，再经中山路北段和新门街、金鱼巷绕回酒店。不定死吃哪家，沿途看到想吃的就进。", "segments": [{"label": "新华北路（酒店往北）", "pts": [[24.91017, 118.5834], [24.913, 118.5836], [24.916, 118.5847], [24.9173, 118.5864]], "shops": ["张林阿山姜母鸭", "丰鲤楼", "鲤隅", "GOLDENDAYS恰恰好", "阿忠海鲜餐馆（新华北路店）", "团结水果店（新华北路店）", "丛甜", "十二味"]}, {"label": "西街（开元寺→钟楼）", "pts": [[24.9137, 118.5828], [24.9128, 118.586], [24.9126, 118.5885], [24.9124, 118.5905]], "shops": ["八芳林", "香梨料理", "亚佛润饼皮", "庄阿姨芋头饼", "客必隆", "康庄满煎糕", "吴氏手工麻糍", "暮雪亭", "壶见（西街店）", "雷老虎烧烤", "阿姨鸡架"]}, {"label": "东街（钟楼往东）", "pts": [[24.9124, 118.5905], [24.9119, 118.593], [24.9116, 118.5959]], "shops": ["德文虾仔面", "建来发饭店（南俊路店）", "好厅·泉州菜（鲤城店）", "蓝氏钟楼肉粽", "侯阿婆·烧肉粽（钟楼店）", "米斯小庄庄", "大高雄", "甲冰"]}, {"label": "中山路北段·县后街", "pts": [[24.9147, 118.5934], [24.9124, 118.5905], [24.9092, 118.5896], [24.906, 118.5893]], "shops": ["水门国仔面线糊", "阿玲花生汤", "罗记面线糊", "福人颐煎包", "东兴牛肉店", "刺桐别院", "林家柒号沙茶面", "庄记泉府卤面馆", "车桥头文阿水丸", "金丝牛肉饼", "老字号肉燕汤", "五叔公土笋冻", "巴浪鱼咖啡馆（承天寺店）", "春哥铁板烧", "婷婷面线糊"]}, {"label": "新门街·金鱼巷（回程）", "pts": [[24.906, 118.5893], [24.9053, 118.5885], [24.907, 118.5853], [24.9086, 118.5826], [24.91017, 118.5834]], "shops": ["谢记花生浆", "饮康越南河粉", "泮宫卤面", "群众牛肉小点", "燕支巷灌汤包", "东来菜头酸", "OH KAFE", "鱼骨咖啡", "海丝金凤元宵圆", "爱啊石花膏", "泉州鸡腿怣", "铁霞烧烤"]}], "far": ["好成财牛排馆", "争气制品", "春虹食尚坊（涂门街店）", "忠记盐烧番鸭", "一合相·素里", "远芳小笼包", "林记正泉茂绿豆饼（天后宫店）", "秉正堂", "阮记田螺王"]}, "d29": {"title": "29日走廊 · 中山路—涂门街—南俊路—天后路", "color": "#2471a3", "desc": "从你好酒店出发往东上中山路，一路南下，经涂门街往东、南俊路往北，再从东街、承天巷绕回酒店；天后路是南下支线（秉正堂总店）。沿途自由选，不用按顺序吃。", "segments": [{"label": "中山路（北→南）", "pts": [[24.91017, 118.5834], [24.9092, 118.5895], [24.906, 118.5893], [24.902, 118.5883], [24.9, 118.5879]], "shops": ["水门国仔面线糊", "谢记花生浆", "东兴牛肉店", "刺桐别院", "八芳林", "林家柒号沙茶面", "饮康越南河粉", "庄记泉府卤面馆", "车桥头文阿水丸", "群众牛肉小点", "远芳小笼包", "燕支巷灌汤包", "老字号肉燕汤", "吴氏手工麻糍", "五叔公土笋冻", "东来菜头酸", "OH KAFE", "鱼骨咖啡", "海丝金凤元宵圆", "爱啊石花膏", "泉州鸡腿怣", "铁霞烧烤", "阿姨鸡架", "婷婷面线糊"]}, {"label": "涂门街（往东）", "pts": [[24.9, 118.5879], [24.9018, 118.5918], [24.8998, 118.5949]], "shops": ["好成财牛排馆", "争气制品", "春虹食尚坊（涂门街店）"]}, {"label": "南俊路（往北）", "pts": [[24.8998, 118.5949], [24.905, 118.5955], [24.9121, 118.5957], [24.9136, 118.5964]], "shops": ["好厅·泉州菜（鲤城店）", "米斯小庄庄", "大高雄"]}, {"label": "天后路（南下支线）", "pts": [[24.9, 118.5879], [24.897, 118.5895], [24.8948, 118.5882]], "shops": ["林记正泉茂绿豆饼（天后宫店）", "秉正堂"]}, {"label": "东街·承天巷（回程）", "pts": [[24.9136, 118.5964], [24.9119, 118.593], [24.9081, 118.5919], [24.9084, 118.5895], [24.91017, 118.5834]], "shops": ["德文虾仔面", "阿玲花生汤", "罗记面线糊", "福人颐煎包", "建来发饭店（南俊路店）", "客必隆", "金丝牛肉饼", "蓝氏钟楼肉粽", "侯阿婆·烧肉粽（钟楼店）", "甲冰", "暮雪亭", "巴浪鱼咖啡馆（承天寺店）", "春哥铁板烧"]}], "far": ["张林阿山姜母鸭", "丰鲤楼", "鲤隅", "香梨料理", "GOLDENDAYS恰恰好", "泮宫卤面", "阿忠海鲜餐馆（新华北路店）", "忠记盐烧番鸭", "一合相·素里", "亚佛润饼皮", "庄阿姨芋头饼", "康庄满煎糕", "团结水果店（新华北路店）", "丛甜", "十二味", "壶见（西街店）", "雷老虎烧烤", "阮记田螺王"]}};
 const COLORS={'酒店':'#222','早餐':'#e08a00','正餐':'#c0392b','小吃':'#e67e22','甜品咖啡':'#8e44ad','夜宵':'#2471a3'};
 const CATS=['全部','酒店','早餐','正餐','小吃','甜品咖啡','夜宵'];
-let cur='全部',map=null,layer=null,markers={},routeLayers={},mode='cluster',activeRoute=null;
+let cur='全部',map=null,layer=null,markers={},routeLayers={},mode='cluster',activeRoute=null,segLayers=[],activeSeg=-1,drawerState='peek';
 const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const navUrl=d=>'https://uri.amap.com/marker?position='+d.lng+','+d.lat+'&name='+encodeURIComponent(d.name)+'&src=quanzhou-guide&coordinate=gaode&callnative=1';
 function renderChips(){document.getElementById('chips').innerHTML=CATS.map(c=>'<button class="'+(c===cur?'on':'')+'" onclick="setCat(\''+c+'\')">'+c+'</button>').join('');}
@@ -123,11 +156,13 @@ function renderList(){
  html+='<div class="note">店铺照片为高德POI本店照片（37家，已内嵌本文件），无图店保持文字卡。坐标为高德POI/地理编码（GCJ-02），3家近似（暮雪亭、金丝牛肉饼、壶见西街店）导航以高德收藏夹「泉州鲤城」定位为准。营业时间标待核的出发前再确认，防跑空。路线：28/29日都从你好酒店出发、回酒店收尾，地图页点路线按钮看顺序清单。</div>';
  document.getElementById('list').innerHTML=html;
 }
-function pinIcon(d,faint){
- return L.divIcon({className:'',html:'<div class="pin"><span class="dot" style="background:'+COLORS[d.category]+'"></span><span class="lab'+(faint?' faint':'')+'">'+esc(d.short||d.name)+'</span></div>',iconSize:[0,0],iconAnchor:[4,4]});
+function pinIcon(d,faint,i){
+ if(d.category==='酒店')return L.divIcon({className:'',html:'<div class="hotelpin"><i></i>酒店 · 起点</div>',iconSize:[0,0],iconAnchor:[8,11],zIndexOffset:1200});
+ const off=(i%3===1?' off1':(i%3===2?' off2':''));
+ return L.divIcon({className:'',html:'<div class="pin"><span class="dot" style="background:'+COLORS[d.category]+'"></span><span class="lab'+(faint?' faint':'')+off+'">'+esc(d.short||d.name)+'</span></div>',iconSize:[0,0],iconAnchor:[4,4]});
 }
 function makeMarker(d,i){
- const m=L.marker([d.lat,d.lng],{icon:pinIcon(d,mode==='all'&&map&&map.getZoom()<15)});
+ const m=L.marker([d.lat,d.lng],{icon:pinIcon(d,mode==='all'&&map&&map.getZoom()<15,i)});
  m.bindPopup('<b>'+esc(d.name)+'</b><br><span class="k">特色</span> '+esc(d.signature)+'<br><span class="k">为什么选</span> '+esc(d.reason)+'<br>营业 '+esc(d.hours)+'<br>地址 '+esc(d.address)+'<br><a class="popnav" href="'+navUrl(d)+'" target="_blank" rel="noopener">高德导航</a>');
  markers[i]=m;return m;
 }
@@ -154,7 +189,7 @@ function toggleMode(){
  if(mode==='all'&&map.getZoom()<15)map.setZoom(15);
 }
 function initMap(){
- map=L.map('map',{zoomControl:true}).setView([24.9085,118.5895],15);
+ map=L.map('map',{zoomControl:false}).setView([24.9085,118.5895],15);L.control.zoom({position:'topright'}).addTo(map);
  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',{subdomains:'1234',maxZoom:19,attribution:'© 高德地图'}).addTo(map);
  map.on('zoomend',()=>{if(mode==='all')renderMarkers();});
  renderMarkers();
@@ -184,30 +219,101 @@ function bearing(a,b){
  const x=Math.cos(a.lat*Math.PI/180)*Math.sin(b.lat*Math.PI/180)-Math.sin(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.cos((b.lng-a.lng)*Math.PI/180);
  return Math.atan2(y,x)*180/Math.PI;
 }
+
+function setDrawer(state){
+ drawerState=state;
+ const panel=document.getElementById('routepanel');
+ const h=state==='expanded'?'78dvh':(state==='mini'?'17dvh':'35dvh');
+ panel.style.height=h;
+}
+(function initDrawer(){
+ const panel=document.getElementById('routepanel'),handle=document.getElementById('drawerhandle');
+ let startY=0,startH=0,dragged=false;
+ handle.addEventListener('pointerdown',e=>{startY=e.clientY;startH=panel.getBoundingClientRect().height;dragged=false;panel.classList.add('dragging');handle.setPointerCapture(e.pointerId);});
+ handle.addEventListener('pointermove',e=>{
+  if(!panel.classList.contains('dragging'))return;
+  const dy=startY-e.clientY;
+  if(Math.abs(dy)>4)dragged=true;
+  const h=Math.max(innerHeight*.14,Math.min(innerHeight*.82,startH+dy));
+  panel.style.height=h+'px';
+ });
+ const end=e=>{
+  if(!panel.classList.contains('dragging'))return;
+  panel.classList.remove('dragging');
+  if(!dragged){setDrawer(drawerState==='expanded'?'peek':'expanded');return;}
+  const ratio=panel.getBoundingClientRect().height/innerHeight;
+  setDrawer(ratio>.55?'expanded':(ratio<.24?'mini':'peek'));
+ };
+ handle.addEventListener('pointerup',end);
+ handle.addEventListener('pointercancel',end);
+})();
+function segPoint(pts,frac){
+ let total=0;const lens=[];
+ for(let i=1;i<pts.length;i++){const d=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);lens.push(d);total+=d;}
+ let target=total*frac;
+ for(let i=0;i<lens.length;i++){
+  if(target<=lens[i]||i===lens.length-1){
+   const t=lens[i]?target/lens[i]:0;
+   const a=pts[i],b=pts[i+1];
+   return {pt:[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],a:a,b:b};
+  }
+  target-=lens[i];
+ }
+ return {pt:pts[pts.length-1],a:pts[pts.length-2],b:pts[pts.length-1]};
+}
+function highlightSegment(idx,fit){
+ activeSeg=idx;
+ segLayers.forEach((sl,i)=>{
+  const on=i===idx;
+  sl.halo.setStyle({weight:on?24:16,opacity:on?.30:.14});
+  sl.line.setStyle({weight:on?5:3,opacity:on?1:.9});
+  const el=sl.label.getElement();
+  if(el){const pill=el.querySelector('.seglabel');if(pill)pill.classList.toggle('active',on);}
+ });
+ document.querySelectorAll('#routecontent .seg').forEach((el,i)=>el.classList.toggle('active',i===idx));
+ if(fit&&segLayers[idx]&&map){
+  map.fitBounds(L.latLngBounds(segLayers[idx].pts),{paddingTopLeft:[24,74],paddingBottomRight:[24,Math.round(innerHeight*.38)]});
+ }
+}
+function locateShop(lat,lng,segIdx){
+ highlightSegment(segIdx,false);
+ setDrawer('mini');
+ map.setView([lat,lng],17);
+}
 function toggleRoute(key){
  const btn=document.getElementById(key==='d28'?'r28':'r29');
  const panel=document.getElementById('routepanel');
- if(activeRoute===key&&routeLayers[key]){map.removeLayer(routeLayers[key]);delete routeLayers[key];btn.classList.remove('on');activeRoute=null;panel.style.display='none';return;}
+ if(activeRoute===key&&routeLayers[key]){map.removeLayer(routeLayers[key]);delete routeLayers[key];btn.classList.remove('on');activeRoute=null;segLayers=[];activeSeg=-1;panel.style.display='none';return;}
  if(activeRoute&&routeLayers[activeRoute]){map.removeLayer(routeLayers[activeRoute]);delete routeLayers[activeRoute];document.getElementById(activeRoute==='d28'?'r28':'r29').classList.remove('on');}
  const R=CORRIDORS[key],g=L.layerGroup(),all=[];
- R.segments.forEach(seg=>{
+ segLayers=[];activeSeg=-1;
+ R.segments.forEach((seg,idx)=>{
   const pts=seg.pts;all.push(...pts);
-  L.polyline(pts,{color:R.color,weight:16,opacity:.16,lineCap:'round'}).addTo(g);
-  L.polyline(pts,{color:R.color,weight:3,opacity:.95,dashArray:'7 6'}).addTo(g);
-  const mid=pts[Math.floor(pts.length/2)];
-  L.marker(mid,{interactive:false,icon:L.divIcon({className:'',html:'<div class="seglabel" style="background:'+R.color+'">'+esc(seg.label)+'</div>',iconSize:null})}).addTo(g);
+  const halo=L.polyline(pts,{color:R.color,weight:16,opacity:.14,lineCap:'round'}).addTo(g);
+  const line=L.polyline(pts,{color:R.color,weight:3,opacity:.95,dashArray:'7 6'}).addTo(g);
+  line.on('click',()=>highlightSegment(idx,false));
+  [0.28,0.72].forEach(f=>{
+   const sp=segPoint(pts,f);
+   const deg=bearing({lat:sp.a[0],lng:sp.a[1]},{lat:sp.b[0],lng:sp.b[1]})-90;
+   L.marker(sp.pt,{interactive:false,zIndexOffset:900,icon:L.divIcon({className:'',html:'<div class="routearrow" style="background:'+R.color+';transform:rotate('+deg+'deg)">➤</div>',iconSize:[18,18],iconAnchor:[9,9]})}).addTo(g);
+  });
+  const mid=segPoint(pts,0.5).pt;
+  const short=seg.label.split('（')[0];
+  const label=L.marker(mid,{interactive:true,zIndexOffset:1000,icon:L.divIcon({className:'',html:'<div class="seglabel" style="background:'+R.color+'"><span class="segn" style="color:'+R.color+'">'+(idx+1)+'</span>'+esc(short)+'</div>',iconSize:[0,0],iconAnchor:[0,0]})}).addTo(g);
+  label.on('click',()=>{highlightSegment(idx,false);setDrawer('peek');const el=document.querySelectorAll('#routecontent .seg')[idx];if(el)el.scrollIntoView({behavior:'smooth',block:'start'});});
+  segLayers.push({halo:halo,line:line,label:label,pts:pts});
  });
  const hotel=DATA[0];
  L.marker([hotel.lat,hotel.lng],{zIndexOffset:1100,icon:L.divIcon({className:'',html:'<div class="rnum" style="width:26px;height:26px;background:#222;font-size:10px">酒店</div>',iconSize:[26,26],iconAnchor:[13,13]})}).bindPopup('<b>起点/终点 · '+esc(hotel.name)+'</b>').addTo(g);
  g.addTo(map);routeLayers[key]=g;btn.classList.add('on');activeRoute=key;
- map.fitBounds(L.latLngBounds(all).pad(0.08));
- panel.innerHTML='<button class="close" onclick="toggleRoute(\''+key+'\')">关闭</button><h4 style="color:'+R.color+'">'+esc(R.title)+'</h4>'
-  +'<div class="rdesc">'+esc(R.desc)+'点店名可定位。</div>'
-  +R.segments.map(seg=>'<div class="seg">'+esc(seg.label)+'（'+seg.shops.length+'家）</div><div class="shops">'
-    +seg.shops.map(n=>{const d=DATA.find(x=>x.name===n);return '<span class="shop" onclick="map.setView(['+d.lat+','+d.lng+'],17)">'+esc(n)+'</span>';}).join('')
+ map.fitBounds(L.latLngBounds(all),{paddingTopLeft:[24,74],paddingBottomRight:[24,Math.round(innerHeight*.38)]});
+ document.getElementById('routecontent').innerHTML='<button class="close" onclick="toggleRoute(\''+key+'\')">关闭</button><h4 style="color:'+R.color+'">'+esc(R.title)+'</h4>'
+  +'<div class="rdesc">'+esc(R.desc)+'按地图上 ①→⑤ 顺序走，点路段标题高亮该段，点店名定位。抽屉可上下拖。</div>'
+  +R.segments.map((seg,idx)=>'<div class="seg" onclick="highlightSegment('+idx+',true)"><span class="segn" style="background:'+R.color+'">'+(idx+1)+'</span><span>'+esc(seg.label)+'</span><span class="cnt">'+seg.shops.length+'家</span></div><div class="shops">'
+    +seg.shops.map(n=>{const d=DATA.find(x=>x.name===n);return '<span class="shop" onclick="locateShop('+d.lat+','+d.lng+','+idx+')">'+esc(n)+'</span>';}).join('')
     +'</div>').join('')
   +(R.far.length?'<div class="far">不在这条走廊上、需绕路的：'+R.far.map(esc).join('、')+'</div>':'');
- panel.style.display='block';panel.scrollTop=0;
+ panel.style.display='block';setDrawer('peek');document.getElementById('routecontent').scrollTop=0;highlightSegment(0,false);
 }
 renderChips();renderList();
 </script></body></html>
