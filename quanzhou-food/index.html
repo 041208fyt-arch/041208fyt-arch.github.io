@@ -161,6 +161,10 @@ h1{font-size:16px;margin:0;flex:1;line-height:1.3}
 .seglabel.active{outline:0!important}
 .seglabel.active .segn{box-shadow:0 0 0 3px rgba(255,214,10,.65),0 1px 3px rgba(0,0,0,.25)}
 #routepanel .segn{width:20px;height:20px;flex:0 0 20px;font-size:12px;background:#fff3b0!important;border:1px solid currentColor}
+
+/* route-on: basemap recedes so hidden shops are visibly gone */
+#map.route-on .leaflet-tile-pane{filter:saturate(.45) brightness(1.07) contrast(.92)}
+#modebtn.routeoff{opacity:.45}
 </style></head><body>
 <header>
 <div class="htop"><h1>泉州鲤城美食 · 12月28-29日</h1><button class="mapbtn hoursbtn" onclick="openHours()">⏰防跑空</button><button class="mapbtn" onclick="openMap()">看地图</button></div>
@@ -432,7 +436,7 @@ function toggleRoute(key){
  const btn=document.getElementById(key==='d28'?'r28':'r29');
  const panel=document.getElementById('routepanel');
  const clearRoutes=()=>{Object.keys(routeLayers).forEach(k=>{map.removeLayer(routeLayers[k]);delete routeLayers[k];});document.getElementById('r28').classList.remove('on');document.getElementById('r29').classList.remove('on');};
- if(activeRoute===key){clearRoutes();activeRoute=null;segLayers=[];activeSeg=-1;hiIdx=-1;panel.style.display='none';renderMarkers();return;}
+ if(activeRoute===key){clearRoutes();activeRoute=null;document.getElementById('map').classList.remove('route-on');document.getElementById('modebtn').classList.remove('routeoff');segLayers=[];activeSeg=-1;hiIdx=-1;panel.style.display='none';renderMarkers();return;}
  clearRoutes();activeRoute=null;if(map.closePopup)map.closePopup();
  const R=CORRIDORS[key],g=L.layerGroup(),all=[];
  segLayers=[];activeSeg=-1;hiIdx=-1;
@@ -461,16 +465,16 @@ function toggleRoute(key){
  });
  const hotel=DATA[0];
  L.marker([hotel.lat,hotel.lng],{zIndexOffset:1100,icon:L.divIcon({className:'',html:'<div class="rnum" style="width:26px;height:26px;background:#222;font-size:10px">酒店</div>',iconSize:[26,26],iconAnchor:[13,13]})}).bindPopup('<b>起点/终点 · '+esc(hotel.name)+'</b>').addTo(g);
- activeRoute=key;g.addTo(map);routeLayers[key]=g;btn.classList.add('on');renderMarkers();
+ activeRoute=key;g.addTo(map);routeLayers[key]=g;btn.classList.add('on');document.getElementById('map').classList.add('route-on');document.getElementById('modebtn').classList.add('routeoff');renderMarkers();
  map.fitBounds(L.latLngBounds(all),{paddingTopLeft:[24,74],paddingBottomRight:[24,Math.round(innerHeight*.38)]});
  document.getElementById('routecontent').innerHTML='<button class="close" onclick="toggleRoute(\''+key+'\')">关闭</button><h4 style="color:'+R.color+';border-color:'+R.color+'">'+esc(R.title)+'</h4>'
-  +'<div class="rdesc">'+esc(R.desc)+'按地图上 ①→⑤ 顺序走，每段标了建议时段和⏰时间窗风险店。地图只显示这条走廊和沿线店，店名已全部展开，其他店铺和路线已隐藏；面板点店名只在地图上高亮该店（不跳转）。抽屉可上下拖。</div><button class="hourslink" onclick="openHours()">⏰ 防跑空：全部64家营业时间</button>'
+  +'<div class="rdesc">'+esc(R.desc)+'按地图上 ①→⑤ 顺序走，每段标了建议时段和⏰时间窗风险店。地图只显示这条走廊：沿线'+R.segments.reduce((a,x)=>a+x.shops.length,0)+'家店名已全部展开，非沿线'+R.far.length+'家和另一条路线已全部隐藏（底图上淡色小字是高德底图自带地名，不是店铺标记）；面板点店名只在地图上高亮该店（不跳转）。抽屉可上下拖。</div><button class="hourslink" onclick="openHours()">⏰ 防跑空：全部64家营业时间</button>'
   +R.segments.map((seg,idx)=>{const st=(SEGTIME[key]||[])[idx];return '<div class="seg" onclick="highlightSegment('+idx+',true)"><span class="segn" style="color:'+R.color+';border-color:'+R.color+'">'+(idx+1)+'</span><span>'+esc(seg.label)+'</span><span class="cnt">'+seg.shops.length+'家</span></div>'
     +(st?'<div class="segtime">⏰ <b>'+esc(st.when)+'</b> · '+esc(st.tip)+'</div>':'')
     +'<div class="shops">'
     +seg.shops.map(n=>{const d=DATA.find(x=>x.name===n);const rt=RISKTAG[n];return '<span class="shop" onclick="locateShop('+d.lat+','+d.lng+','+idx+',this)">'+esc(n)+(rt?'<span class="rt">'+esc(rt)+'</span>':'')+'</span>';}).join('')
     +'</div>';}).join('')
-  +(R.far.length?'<div class="far">不在这条走廊上、需绕路的：'+R.far.map(esc).join('、')+'</div>':'');
+  +(R.far.length?'<div class="far">已隐藏的非沿线店（需绕路，不在地图上显示）：'+R.far.map(esc).join('、')+'</div>':'');
  panel.style.display='block';setDrawer('peek');document.getElementById('routecontent').scrollTop=0;highlightSegment(0,false);
 }
 renderChips();renderList();
