@@ -2614,7 +2614,7 @@ async function loadLyrics(track){
   }
   if(lyricsForKey!==key)return;
   try{
-    if(!d||!["synced","plain"].includes(d.type))throw new Error("歌词数据格式不受支持");
+    if(!d||!["synced","word-synced","plain"].includes(d.type))throw new Error("歌词数据格式不受支持");
     lyricsData=d;
     if(d.type==="synced"||d.type==="word-synced"){
       if(!Array.isArray(d.lines)||!d.lines.length)throw new Error("同步歌词为空");
@@ -2657,7 +2657,7 @@ function updateWordHighlights(currentTime,lineElement){
   });
 }
 function syncLyric(cur,force=false){
-  if(!lyricsData||lyricsData.type!=="synced")return;
+  if(!lyricsData||!["synced","word-synced"].includes(lyricsData.type))return;
   let idx=-1;
   for(let i=0;i<lyricsData.lines.length;i++){
     if(lyricsData.lines[i].t<=cur)idx=i;else break;
