@@ -83,6 +83,29 @@
 
       worker.addEventListener("message", function (event) {
         const message = event.data || {};
+        if (message.type === "permission-request") {
+          const hostName = String(message.host || "");
+          const pluginName = record.meta && (record.meta.name || record.meta.platform) || "MusicFree 插件";
+          let allow = false;
+          try {
+            allow = !!global.confirm(pluginName + " 请求访问域名：\\n" + hostName +
+              "\\n\\n插件会向该域名发送搜索词或歌曲信息。只允许你信任的公共 HTTPS 服务。是否允许？");
+          } catch (e) {}
+          if (record.worker) {
+            try { record.worker.postMessage({ type: "permission-response", id: message.id, allow: allow }); } catch (e) {}
+          }
+          if (allow) {
+            if (record.hosts.indexOf(hostName) < 0) record.hosts.push(hostName);
+            const saved = configs.get(record.meta && record.meta.platform);
+            if (saved && saved.hosts && saved.hosts.indexOf(hostName) < 0) saved.hosts.push(hostName);
+            try {
+              global.dispatchEvent(new CustomEvent("musicfree-plugin-host-granted", {
+                detail: { platform: record.meta && record.meta.platform, host: hostName }
+              }));
+            } catch (e) {}
+          }
+          return;
+        }
         if (message.type === "ready" || message.type === "init-error") {
           clearTimeout(initTimer);
           if (message.type === "init-error") {
