@@ -1924,7 +1924,7 @@ async function prematchNextNetease(){
     }
   }catch(e){}
 }
-function preloadNextTrack(){prematchNextNetease();
+function preloadNextTrack(){setTimeout(prematchNextNetease,12000);
   if(!currentTrack||!queue.length||qIndex<0||S.repeat==="one"){
     plannedAhead=[];plannedNextIndex=-1;updatePreloadIndicator();return;
   }
