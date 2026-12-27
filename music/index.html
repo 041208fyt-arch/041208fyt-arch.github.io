@@ -967,7 +967,7 @@ function registerSavedMusicFreePlugins(){
 function isNetEasePluginRecord(record){
   if(!record||record.enabled===false)return false;
   const identity=[record.platform,record.name,record.url,record.description].join(" ").toLowerCase();
-  return /netease|163\.com|网易云/.test(identity);
+  return /netease|163\.com|网易云|聚合/.test(identity);
 }
 function getNetEasePlugin(){
   return (S.musicFreePlugins||[]).find(isNetEasePluginRecord)||null;
