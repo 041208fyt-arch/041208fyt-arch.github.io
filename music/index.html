@@ -1305,7 +1305,7 @@ function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=nu
   const codec=(fmt.codec||"Audio").toUpperCase();
   const container=(fmt.container||"").toUpperCase();
   setQuality(kbps?"音质 "+codec+" · "+kbps+"kbps"+(container?" · "+container:""):"音频流 "+codec,false);
-  setTrackLoading(true,preEl&&preBuffered?"切歌缓冲已就绪，正在启动…":"音频缓冲中…");
+  setTrackLoading(true,preBuffered?"切歌数据已就绪，正在启动…":"音频缓冲中…");
   if(startAt>0)audioEl.addEventListener("loadedmetadata",()=>{
     if(isCurrentAudioEvent())try{audioEl.currentTime=startAt}catch(e){}
   },{once:true});
