@@ -2791,7 +2791,7 @@ async function ensureSeedTracks(p){
     if(!response.ok)throw new Error("歌单数据加载失败（HTTP "+response.status+"）");
     const tracks=await response.json();
     if(!Array.isArray(tracks)||(expected&&tracks.length<expected))throw new Error("歌单数据不完整，请重试");
-    p.tracks=tracks;p.tracksLoaded=true;return tracks;
+    p.tracks=(p.removed&&p.removed.length)?tracks.filter(t=>!p.removed.includes(trackKey(t))):tracks;p.tracksLoaded=true;return p.tracks;
   })();
   seedTrackPending.set(key,pending);
   try{return await pending}finally{if(seedTrackPending.get(key)===pending)seedTrackPending.delete(key)}
@@ -3055,10 +3055,13 @@ function openTrackMenu(track,ctx,index){
     {label:"添加到歌单…",fn:()=>addToPlaylistMenu(track)},
   ];
   if(ctx==="np"&&queueFrom){const pl=S.playlists.find(x=>x.name===queueFrom);
-    if(pl&&pl.tracks.some(t=>trackKey(t)===trackKey(track)))
-      items.push({label:"从歌单「"+pl.name+"」移出",danger:true,fn:()=>{
-        pl.tracks=pl.tracks.filter(t=>trackKey(t)!==trackKey(track));save();renderPlaylists();
-        toast("已从 "+pl.name+" 移出")}});}
+    if(pl)items.push({label:"从歌单「"+pl.name+"」移出",danger:true,fn:async()=>{
+        try{await ensureSeedTracks(pl)}catch(e){}
+        const k=trackKey(track);
+        pl.removed=[...new Set([...(pl.removed||[]),k])];
+        pl.tracks=(pl.tracks||[]).filter(t=>trackKey(t)!==k);
+        if(pl.trackCount)pl.trackCount=Math.max(0,pl.trackCount-1);
+        save();renderPlaylists();toast("已从 "+pl.name+" 移出")}});}
   if(ctx==="playlist"&&curPlaylistId&&curPlaylistId!==FAV_ID&&curPlaylistId!==RECENT_ID)
     items.push({label:"从歌单移除",danger:true,fn:()=>{
       const p=getPlaylist(curPlaylistId);p.tracks.splice(index,1);save();
