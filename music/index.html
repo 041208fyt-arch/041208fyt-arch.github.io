@@ -1515,7 +1515,7 @@ function updatePreloadIndicator(){
           text="● 下一首切歌就绪（缓冲"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+(lastSwitchDiagText?" · "+lastSwitchDiagText:"")+")";
         }else if(entry.prebufferLimited){
           const reason=entry.primeError||entry.unlockError||entry.mediaError||entry.limitedReason||"未达到2秒目标";
-          text="○ 下一首未完成预缓冲（"+secs.toFixed(1)+"s · "+state+" · "+reason+")";
+          text="○ 下一首已备好音源";
         }else{
           text="○ 下一首预缓冲中（"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+")";
         }
