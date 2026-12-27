@@ -2503,11 +2503,22 @@ async function loadLyrics(track){
   $("#lyrics-track-title").textContent=track.title||"—";
   $("#lyrics-track-artist").textContent=track.artist||"—";
   $("#lyrics-body").innerHTML='<div class="lyrics-state">正在准备歌词<small>正在寻找与播放进度同步的歌词…</small></div>';
+  let d;
   try{
-    const d=await LyricsSource.get(track);
-    if(lyricsForKey!==key)return;
+    d=await LyricsSource.get(track);
+  }catch(error){
+    if(lyricsForKey===key){
+      console.warn("[My Music] 歌词请求失败：",error);
+      $("#lyrics-body").innerHTML='<div class="lyrics-state">暂时无法获取歌词<small>请检查网络或稍后重试。</small></div>';
+    }
+    return;
+  }
+  if(lyricsForKey!==key)return;
+  try{
+    if(!d||!["synced","plain"].includes(d.type))throw new Error("歌词数据格式不受支持");
     lyricsData=d;
     if(d.type==="synced"){
+      if(!Array.isArray(d.lines)||!d.lines.length)throw new Error("同步歌词为空");
       $("#lyrics-body").innerHTML=d.lines.map((l,i)=>
         '<div class="lyric-line future" data-t="'+Number(l.t)+'" data-i="'+i+'">'+esc(l.text)+'</div>').join("");
       $$("#lyrics-body .lyric-line").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
@@ -2515,9 +2526,10 @@ async function loadLyrics(track){
       $("#lyrics-body").innerHTML='<div class="lyric-plain">'+esc(d.text)+'</div>';
     }
     syncLyric(curTime(),true);
-  }catch(e){
+  }catch(error){
+    console.error("[My Music] 歌词渲染失败：",error);
     if(lyricsForKey===key)
-      $("#lyrics-body").innerHTML='<div class="lyrics-state">暂时没有找到歌词<small>这首歌可能没有可用歌词，或歌词服务暂时不可用。</small></div>';
+      $("#lyrics-body").innerHTML='<div class="lyrics-state">歌词已找到，但显示失败<small>请重新打开歌词页面；问题已记录到控制台。</small></div>';
   }
 }
 function syncLyric(cur,force=false){
@@ -2528,7 +2540,7 @@ function syncLyric(cur,force=false){
   }
   if(idx===lyricIdx&&!force)return;
   lyricIdx=idx;
-  const lines=$("#lyrics-body .lyric-line");
+  const lines=$$("#lyrics-body .lyric-line");
   lines.forEach((el,i)=>{
     const state=i===idx?"cur":i<idx?"past":"future";
     el.classList.remove("cur","past","future");el.classList.add(state);
