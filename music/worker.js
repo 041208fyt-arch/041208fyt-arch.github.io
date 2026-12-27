@@ -753,7 +753,7 @@ export default {
       return errorResponse(origin, 403, "origin_forbidden", "Origin 不在允许列表");
     if (!env || !env.MUSIC_KEY)
       return errorResponse(origin, 503, "not_configured", "Worker 未设置 MUSIC_KEY secret");
-    if (request.headers.get("X-Music-Key") !== env.MUSIC_KEY)
+    if (request.headers.get("X-Music-Key") !== env.MUSIC_KEY && url.searchParams.get("k") !== env.MUSIC_KEY)
       return errorResponse(origin, 401, "unauthorized", "X-Music-Key 不正确");
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
     if (rateLimited(ip))
@@ -768,6 +768,21 @@ export default {
       }
       if (url.pathname === "/search") {
         return await withCache(ctx, origin, request, SEARCH_CACHE_TTL_SECONDS, () => handleSearch(origin, url));
+      }
+      if (url.pathname === "/stream") {
+        const target = url.searchParams.get("u") || "";
+        let tu; try { tu = new URL(target); } catch { return errorResponse(origin, 400, "bad_url", "u 无效"); }
+        if (!/(^|\.)googlevideo\.com$/.test(tu.hostname))
+          return errorResponse(origin, 403, "host_forbidden", "只代理 googlevideo");
+        const headers = {};
+        const range = request.headers.get("Range");
+        if (range) headers["Range"] = range;
+        const up = await fetch(tu.toString(), { headers });
+        const out = new Headers(corsHeaders(origin));
+        for (const h of ["Content-Type","Content-Length","Content-Range","Accept-Ranges"])
+          if (up.headers.get(h)) out.set(h, up.headers.get(h));
+        out.set("Cache-Control", "private, max-age=300");
+        return new Response(up.body, { status: up.status, headers: out });
       }
       if (url.pathname === "/playlist") {
         return await withCache(ctx, origin, request, PLAYLIST_CACHE_TTL_SECONDS, () => handlePlaylist(origin, url));
