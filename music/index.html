@@ -236,6 +236,17 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
         <button class="btn btn-dark" id="paste-btn" style="margin-top:10px">创建歌单</button>
       </details>
     </div>
+    <h2 class="sec">第三方音乐服务器</h2>
+    <div class="card">
+      <p class="help" style="margin-top:0">可连接你自己部署的 Navidrome / OpenSubsonic 音乐库。服务器地址和 API Key 只保存在当前设备，不会提交到 GitHub。</p>
+      <input class="pill-input" id="nd-url" placeholder="服务器地址，例如 https://music.example.com" autocomplete="url" inputmode="url">
+      <input class="pill-input" id="nd-key" placeholder="Navidrome API Key" autocomplete="off" style="margin-top:8px">
+      <div class="import-row">
+        <button class="btn btn-dark" id="nd-save">保存音源</button>
+        <button class="btn btn-outline" id="nd-test">测试连接</button>
+      </div>
+      <p class="help" id="nd-status">未配置。此音源不会影响现有 YouTube 搜索与播放。</p>
+    </div>
     <div id="home-recent"></div>
     <h2 class="sec">我的歌单</h2>
     <div id="home-playlists"></div>
@@ -355,6 +366,7 @@ S.match=S.match&&typeof S.match==="object"&&!Array.isArray(S.match)?S.match:{};
 S.shuffle=!!S.shuffle;
 S.repeat=["off","all","one"].includes(S.repeat)?S.repeat:"off";
 S.volume=Math.max(0,Math.min(100,Number.isFinite(Number(S.volume))?Number(S.volume):80));
+S.sourceSettings=S.sourceSettings&&typeof S.sourceSettings==="object"?S.sourceSettings:{};
 if(!S.last||!Array.isArray(S.last.queue))S.last=null;
 function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 const isFav=t=>S.favorites.some(f=>trackKey(f)===trackKey(t));
@@ -671,6 +683,54 @@ const YouTubeSource={
   }
 };
 
+const NavidromeSource={
+  name:"Navidrome / OpenSubsonic",
+  config(){return S.sourceSettings||{}},
+  configured(){const c=this.config();return !!(c.baseUrl&&c.apiKey)},
+  baseUrl(){return String(this.config().baseUrl||"").trim().replace(/\\/+$/,"")},
+  async request(endpoint,params={},timeout=6500){
+    const c=this.config();
+    if(!c.baseUrl||!c.apiKey)throw new Error("请先配置 Navidrome 服务器和 API Key");
+    const q=new URLSearchParams({v:"1.16.1",c:"MyMusic",f:"json",apiKey:c.apiKey,...params});
+    const url=this.baseUrl()+"/rest/"+endpoint+".view?"+q.toString();
+    const raw=await Net.fetchTimeout(url,timeout);
+    let data;
+    try{data=JSON.parse(raw)}catch(e){throw new Error("服务器返回的不是有效 JSON")}
+    const response=data["subsonic-response"];
+    if(!response||response.status!=="ok"){
+      const code=response&&response.error&&response.error.code;
+      throw new Error(code===40||code===44?"Navidrome API Key 无效或已被限制":(response?.error?.message||"Navidrome 请求失败"));
+    }
+    return response;
+  },
+  async test(){
+    const r=await this.request("ping",{});
+    return r.type||"Subsonic";
+  },
+  async search(query){
+    const r=await this.request("search3",{query:String(query||"").trim(),songCount:"20",albumCount:"0",artistCount:"0"},7500);
+    const songs=r.searchResult3?.song||[];
+    return songs.map(song=>{
+      const suffix=String(song.suffix||song.contentType||"").split("/").pop().toLowerCase();
+      const id=String(song.id||"");
+      const cover=song.coverArt?this.baseUrl()+"/rest/getCoverArt.view?"+new URLSearchParams({
+        v:"1.16.1",c:"MyMusic",f:"json",apiKey:this.config().apiKey,id:String(song.coverArt),size:"500"
+      }).toString():"";
+      const streamUrl=this.baseUrl()+"/rest/stream.view?"+new URLSearchParams({
+        v:"1.16.1",c:"MyMusic",f:"json",apiKey:this.config().apiKey,id
+      }).toString();
+      return{
+        uri:"navidrome:"+id,id,providerId:"navidrome",sourceLabel:"个人音乐库",
+        title:song.title||"未知歌曲",artist:song.artist||"未知歌手",
+        album:song.album||"",durationMs:Number(song.duration||0)*1000,
+        cover,streamUrl,suffix,bitRate:Number(song.bitRate||0),
+        sampleRate:Number(song.samplingRate||0),channels:Number(song.channelCount||0),
+        isLocalLibrary:true
+      };
+    });
+  }
+};
+
 const LyricsSource={
   async get(track){
     const artist=(track.artist||"").split(",")[0].trim();
@@ -704,7 +764,7 @@ const ICON={
   heart:f=>`<svg viewBox="0 0 24 24" fill="${f?"#1ed760":"none"}" stroke="${f?"#1ed760":"#fff"}" stroke-width="2"><path d="M12 20.5S3.5 15.4 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 5.8-8.5 10.9-8.5 10.9z"/></svg>`
 };
 let ytPlayer=null,ytReady=false,playerState=-1;
-let playMode=null,playSeq=0,qualityLabel="",trackLoading=false; /* playMode: "audio" | "yt" */
+let playMode=null,playSeq=0,qualityLabel="",trackLoading=false,currentProviderId="youtube"; /* playMode: "audio" | "yt" */
 let audioEl=document.getElementById("audio-el");
 let nextAudioEl=document.getElementById("audio-next");
 function setQuality(label,hq){qualityLabel=label;const el=$("#np-quality");el.textContent=label;el.classList.toggle("hq",!!hq)}
@@ -756,6 +816,11 @@ function armPlaybackWatchdog(mode,id,timeout=16000){
 }
 function retryAudioSource(id,startAt,seq){
   if(seq!==playSeq||playMode!=="audio"||currentVideoId!==id||audioRetryPending)return;
+  if(currentProviderId==="navidrome"){
+    clearPlaybackWatchdog();setTrackLoading(false);
+    toast("个人音乐库连接失败，请检查服务器状态或网络",3600);
+    nextTrack(true);return;
+  }
   audioRetryPending=true;
   clearPlaybackWatchdog();
   if(!audioEl.dataset.localTried){
@@ -960,6 +1025,7 @@ let pendingVideo=null;
    this browser reports as playable (Opus/Vorbis/AAC), then fall back
    to the YouTube iframe. In MV mode, play the visible video instead. */
 async function playVideoId(id,{startAt=0}={}){
+  currentProviderId="youtube";
   currentVideoId=id;const seq=++playSeq;clearPlaybackWatchdog();audioRetryPending=false;delete audioEl.dataset.localTried;delete audioEl.dataset.iframeTried;
   setTrackLoading(true,"正在选择设备支持的最佳音质…");
   if($("#np-cover-wrap").classList.contains("mv")){playViaIframe(id,startAt);return}
@@ -1018,7 +1084,7 @@ async function preloadNextTrack(){
   if(next<0||next>=queue.length||next===qIndex){next=computeNextIndex();plannedNextIndex=next}
   if(next<0)return;
   const track=queue[next];
-  if(!track||trackKey(track)===trackKey(currentTrack))return;
+  if(!track||trackKey(track)===trackKey(currentTrack)||track.providerId==="navidrome")return;
   const key=trackKey(track);
   if(preloadState&&preloadState.index===next&&preloadState.key===key)return;
   if(preloadPendingKey===key)return;
@@ -1070,6 +1136,21 @@ async function playAt(index,{fromHistory=false}={}){
     return;
   }
   invalidatePreload();
+  if(currentTrack.providerId==="navidrome"&&currentTrack.streamUrl){
+    currentProviderId="navidrome";
+    currentVideoId="navidrome:"+String(currentTrack.id||currentTrack.uri);
+    const directSeq=++playSeq;
+    setTrackLoading(true,"正在连接个人音乐库…");
+    const suffix=String(currentTrack.suffix||"").toUpperCase();
+    startAudio({
+      url:currentTrack.streamUrl,
+      bitrate:currentTrack.bitRate?currentTrack.bitRate*1000:0,
+      codec:suffix||"原始音频",
+      container:suffix
+    },currentVideoId,0);
+    return;
+  }
+  currentProviderId="youtube";
   try{
     const vid=await resolveTrack(currentTrack,{signal:matchController.signal});
     if(seq!==matchSeq||matchController.signal.aborted)return;
@@ -1518,28 +1599,33 @@ async function doSearch(q){
   searchController=new AbortController();
   const controller=searchController,seq=++searchSeq;
   showView("search");$("#search-q").value=q;
-  $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在搜索并筛选匹配结果…</p>';
-  try{
-    const vids=await YouTubeSource.search(q+" official audio",
+  $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在并行搜索可用音源…</p>';
+  const tasks=[
+    YouTubeSource.search(q+" official audio",
       ()=>{if(seq===searchSeq)$("#search-results").innerHTML=
-        '<p class="sub" style="padding:14px 4px">正在切换备用搜索源…</p>'},
-      {signal:controller.signal});
-    if(seq!==searchSeq||controller.signal.aborted)return;
-    searchTracks=vids.map(v=>{
-      let title=v.title.replace(/\s*[([](official|lyrics?|audio|video|music video|visualizer|hd|4k|mv)[^)\]]*[)\]]/gi,"").trim();
-      let artist=(v.channel||"").replace(/\s*-\s*Topic$/i,"").replace(/VEVO$/i,"").trim();
-      const dash=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-      if(dash){artist=dash[1].trim();title=dash[2].trim()}
-      return{title,artist,durationMs:v.seconds*1000,videoId:v.videoId,
-        cover:"https://i.ytimg.com/vi/"+encodeURIComponent(v.videoId)+"/hqdefault.jpg"};
-    });
-    $("#search-results").innerHTML=searchTracks.length
-      ?searchTracks.map((t,i)=>trackRow(t,i,"search")).join("")
-      :'<div class="empty"><div class="big">没搜到</div><p>换个关键词试试。</p></div>';
+        '<p class="sub" style="padding:14px 4px">正在切换 YouTube 备用节点…</p>'},
+      {signal:controller.signal}).then(vids=>vids.map(v=>{
+        let title=v.title.replace(/\s*[([](official|lyrics?|audio|video|music video|visualizer|hd|4k|mv)[^)\]]*[)\]]/gi,"").trim();
+        let artist=(v.channel||"").replace(/\s*-\s*Topic$/i,"").replace(/VEVO$/i,"").trim();
+        const dash=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+        if(dash){artist=dash[1].trim();title=dash[2].trim()}
+        return{title,artist,durationMs:v.seconds*1000,videoId:v.videoId,providerId:"youtube",sourceLabel:"YouTube",
+          cover:"https://i.ytimg.com/vi/"+encodeURIComponent(v.videoId)+"/hqdefault.jpg"};
+      })),
+  ];
+  if(NavidromeSource.configured())tasks.unshift(NavidromeSource.search(q));
+  const settled=await Promise.allSettled(tasks);
+  if(seq!==searchSeq||controller.signal.aborted)return;
+  const good=settled.filter(x=>x.status==="fulfilled").flatMap(x=>x.value||[]);
+  searchTracks=good;
+  if(good.length){
+    const failed=settled.some(x=>x.status==="rejected");
+    $("#search-results").innerHTML=(failed?'<p class="sub" style="padding:4px 4px 10px">部分音源暂时不可用，已显示可用来源。</p>':"")+
+      searchTracks.map((t,i)=>trackRow(t,i,"search")).join("");
     bindTrackRows($("#search-results"),searchTracks,"搜索");
-  }catch(e){
-    if(seq!==searchSeq||controller.signal.aborted)return;
-    $("#search-results").innerHTML='<div class="empty"><div class="big">搜索失败</div><p>当前搜索源暂时不可用，请稍后重试。<br>（'+esc(e.message)+'）</p></div>';
+  }else{
+    const reason=settled.find(x=>x.status==="rejected")?.reason;
+    $("#search-results").innerHTML='<div class="empty"><div class="big">'+(NavidromeSource.configured()?"搜索源暂时不可用":"没搜到")+'</div><p>'+esc(reason?.message||"换个关键词试试。")+'</p></div>';
   }
 }
 /* import */
@@ -1581,6 +1667,23 @@ function init(){
   $$(".tab").forEach(t=>t.onclick=()=>showView(t.dataset.tab));
   $("#import-btn").onclick=doImport;
   $("#import-url").addEventListener("keydown",e=>{if(e.key==="Enter")doImport()});
+  $("#nd-url").value=S.sourceSettings.baseUrl||"";
+  $("#nd-key").value=S.sourceSettings.apiKey||"";
+  $("#nd-status").textContent=NavidromeSource.configured()?"已配置 Navidrome / OpenSubsonic。":"未配置。";
+  $("#nd-save").onclick=()=>{
+    S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\\/+$/,""),apiKey:$("#nd-key").value.trim()};
+    save();
+    $("#nd-status").textContent=NavidromeSource.configured()?"已保存在当前设备。":"请填写服务器地址和 API Key。";
+    toast(NavidromeSource.configured()?"音源配置已保存":"配置未完整");
+  };
+  $("#nd-test").onclick=async()=>{
+    S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\\/+$/,""),apiKey:$("#nd-key").value.trim()};
+    save();
+    if(!NavidromeSource.configured()){toast("请先填写服务器地址和 API Key");return}
+    $("#nd-status").textContent="正在测试连接…";
+    try{const type=await NavidromeSource.test();$("#nd-status").textContent="连接成功："+type;toast("Navidrome 连接成功")}
+    catch(e){$("#nd-status").textContent="连接失败："+e.message;toast("连接失败："+e.message,3600)}
+  };
   $("#paste-btn").onclick=doPasteImport;
   $("#search-btn").onclick=()=>doSearch($("#search-q").value);
   $("#search-q").addEventListener("keydown",e=>{if(e.key==="Enter")doSearch($("#search-q").value)});
