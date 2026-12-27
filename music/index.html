@@ -1611,7 +1611,7 @@ async function resolveAhead(index,seq){
         // Register before load(): cached responses can emit ready events quickly.
         watchNextBuffer(rec,el);
         fmt={...fmt,url:streamUrl(fmt.url)};if(el.src!==fmt.url){el.src=fmt.url;try{el.load()}catch(e){}}
-        try{fetch(fmt.url,{headers:{Range:"bytes=0-2097151"}}).then(r=>r.arrayBuffer()).catch(()=>{})}catch(e){}
+        // Do not issue a second 2 MB fetch here: the hidden audio element above is already loading this URL. A separate fetch can duplicate media traffic and compete with the current song.
         updateAheadBuffer(rec,el);
         if(!rec.buffered)primeNextAudio(rec,el,seq);
       }
