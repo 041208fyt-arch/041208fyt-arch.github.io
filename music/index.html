@@ -898,9 +898,9 @@ function armPlaybackWatchdog(mode,id,timeout=16000){
 }
 function retryAudioSource(id,startAt,seq){
   if(seq!==playSeq||playMode!=="audio"||currentVideoId!==id||audioRetryPending)return;
-  if(currentProviderId==="navidrome"){
+  if(currentProviderId==="navidrome"||currentProviderId==="audius"){
     clearPlaybackWatchdog();setTrackLoading(false);
-    toast("个人音乐库连接失败，请检查服务器状态或网络",3600);
+    toast(currentProviderId==="audius"?"Audius 这首曲目暂时无法播放":"个人音乐库连接失败，请检查服务器状态或网络",3600);
     nextTrack(true);return;
   }
   audioRetryPending=true;
@@ -1218,11 +1218,10 @@ async function playAt(index,{fromHistory=false}={}){
     return;
   }
   invalidatePreload();
-  if(currentTrack.providerId==="navidrome"&&currentTrack.streamUrl){
-    currentProviderId="navidrome";
-    currentVideoId="navidrome:"+String(currentTrack.id||currentTrack.uri);
-    const directSeq=++playSeq;
-    setTrackLoading(true,"正在连接个人音乐库…");
+  if((currentTrack.providerId==="navidrome"||currentTrack.providerId==="audius")&&currentTrack.streamUrl){
+    currentProviderId=currentTrack.providerId;
+    currentVideoId=currentProviderId+":"+String(currentTrack.id||currentTrack.uri);
+    setTrackLoading(true,currentProviderId==="audius"?"正在连接 Audius 开放音源…":"正在连接个人音乐库…");
     const suffix=String(currentTrack.suffix||"").toUpperCase();
     startAudio({
       url:currentTrack.streamUrl,
