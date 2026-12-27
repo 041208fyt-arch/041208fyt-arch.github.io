@@ -1951,6 +1951,11 @@ async function playAt(index,{fromHistory=false}={}){
        the active player; otherwise its timer could inspect the wrong track. */
     if(pre.primeCancel)pre.primeCancel("invalidated");
     if(pre.bufferWatchCleanup)pre.bufferWatchCleanup();
+    if(pre.blobTimer){clearTimeout(pre.blobTimer);pre.blobTimer=null}
+    if(pre.blobController&&!pre.blobUrl){
+      try{pre.blobController.abort()}catch(e){}
+      pre.blobController=null;
+    }
     plannedAhead=[];plannedNextIndex=-1;
     aheadCache.delete(trackKey(currentTrack));
   }else{
