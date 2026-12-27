@@ -12,6 +12,9 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
+<link rel="preconnect" href="https://api.invidious.io" crossorigin>
+<link rel="preconnect" href="https://yt.chocolatemoo53.com" crossorigin>
+<link rel="preconnect" href="https://api.allorigins.win" crossorigin>
 <style>
 :root{
   --bg:#000;--s1:#121212;--s2:#181818;--s3:#1f1f1f;--card:#252525;
@@ -455,8 +458,20 @@ const YouTubeSource={
   _instances:null,
   _instancesAt:0,
   _instancePromise:null,
+  _warmOrigins:new Set(),
   _matchPending:new Map(),
   _fmtPending:new Map(),
+  warmOrigins(bases){
+    if(typeof document==="undefined"||!document.head)return;
+    for(const base of (bases||[]).slice(0,4)){
+      const origin=String(base||"").replace(/\/$/,"");
+      if(!origin||this._warmOrigins.has(origin))continue;
+      this._warmOrigins.add(origin);
+      const link=document.createElement("link");
+      link.rel="preconnect";link.href=origin;link.crossOrigin="anonymous";
+      document.head.appendChild(link);
+    }
+  },
   instances(){
     const fallback=["https://yt.chocolatemoo53.com"];
     const current=Array.isArray(this._instances)&&this._instances.length
@@ -473,6 +488,7 @@ const YouTubeSource={
               .map(([,info])=>String(info.uri||"").replace(/\/$/,"")).filter(Boolean)
             :[];
           this._instances=[...new Set([...fallback,...list])].slice(0,8);
+          this.warmOrigins(this._instances);
         }catch(e){
           if(!Array.isArray(this._instances)||!this._instances.length)this._instances=fallback;
         }
