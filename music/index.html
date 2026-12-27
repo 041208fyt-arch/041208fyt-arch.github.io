@@ -224,7 +224,7 @@ body.paused .bars i{animation-play-state:paused}
 .lyrics-top-spacer{width:40px;height:40px}
 #panel-lyrics .lyrics-scroll{
   position:relative;z-index:1;flex:1;min-height:0;width:100%;overflow-y:auto;overscroll-behavior:contain;
-  padding:calc(35dvh - 42px) 25px calc(39dvh + var(--safe-b) + 18px);
+  padding:18px 25px calc(39dvh + var(--safe-b) + 18px);
   -webkit-overflow-scrolling:touch;scroll-behavior:smooth;scrollbar-width:none;scroll-padding-block:42%;
   mask-image:linear-gradient(to bottom,transparent 0%,#000 13%,#000 87%,transparent 100%);
   -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 13%,#000 87%,transparent 100%);
@@ -3054,6 +3054,11 @@ function openTrackMenu(track,ctx,index){
     }},
     {label:"添加到歌单…",fn:()=>addToPlaylistMenu(track)},
   ];
+  if(ctx==="np"&&queueFrom){const pl=S.playlists.find(x=>x.name===queueFrom);
+    if(pl&&pl.tracks.some(t=>trackKey(t)===trackKey(track)))
+      items.push({label:"从歌单「"+pl.name+"」移出",danger:true,fn:()=>{
+        pl.tracks=pl.tracks.filter(t=>trackKey(t)!==trackKey(track));save();renderPlaylists();
+        toast("已从 "+pl.name+" 移出")}});}
   if(ctx==="playlist"&&curPlaylistId&&curPlaylistId!==FAV_ID&&curPlaylistId!==RECENT_ID)
     items.push({label:"从歌单移除",danger:true,fn:()=>{
       const p=getPlaylist(curPlaylistId);p.tracks.splice(index,1);save();
