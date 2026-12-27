@@ -2,6 +2,8 @@
   "use strict";
   const configs = new Map();
   const active = new Map();
+  const booting = new Map();
+  const generations = new Map();
   let nextCallId = 1;
   const workerUrl = new URL("musicfree-plugin-worker.js", document.currentScript.src).href;
   const MAX_SOURCE_CHARS = 2 * 1024 * 1024;
@@ -167,6 +169,8 @@
       hosts: prepared.hosts, name: meta.name, version: meta.version,
       author: meta.author, description: meta.description, methods: meta.methods
     };
+    generations.set(meta.platform, (generations.get(meta.platform) || 0) + 1);
+    booting.delete(meta.platform);
     const previous = active.get(meta.platform);
     if (previous) terminate(previous, "插件被新版本替换");
     configs.set(meta.platform, item);
@@ -219,16 +223,34 @@
   async function ensure(platform) {
     const current = active.get(platform);
     if (current && current.worker && current.ready) return current;
-    const config = configs.get(platform);
-    if (!config) throw new Error("插件未安装：" + platform);
-    const prepared = await prepare(config.url);
-    if (prepared.hash !== config.hash) {
-      throw new Error("插件源码已发生变化，请重新审核并更新：" + (config.name || platform));
+    const inFlight = booting.get(platform);
+    if (inFlight) return inFlight;
+
+    const generation = generations.get(platform) || 0;
+    const task = (async function () {
+      const config = configs.get(platform);
+      if (!config) throw new Error("插件未安装：" + platform);
+      const prepared = await prepare(config.url);
+      if (prepared.hash !== config.hash) {
+        throw new Error("插件源码已发生变化，请重新审核并更新：" + (config.name || platform));
+      }
+      prepared.hosts = Array.from(new Set([...(prepared.hosts || []), ...((config.hosts || []).map(String))]));
+      const record = await boot(prepared, platform);
+      if ((generations.get(platform) || 0) !== generation) {
+        terminate(record, "插件已更新或移除");
+        throw new Error("插件已更新或移除，请重新搜索");
+      }
+      const previous = active.get(platform);
+      if (previous && previous !== record) terminate(previous, "插件运行环境已替换");
+      active.set(platform, record);
+      return record;
+    })();
+    booting.set(platform, task);
+    try {
+      return await task;
+    } finally {
+      if (booting.get(platform) === task) booting.delete(platform);
     }
-    prepared.hosts = Array.from(new Set([...(prepared.hosts || []), ...((config.hosts || []).map(String))]));
-    const record = await boot(prepared, platform);
-    active.set(platform, record);
-    return record;
   }
 
   async function call(platform, method, args, options) {
@@ -278,6 +300,8 @@
   }
 
   function remove(platform) {
+    generations.set(platform, (generations.get(platform) || 0) + 1);
+    booting.delete(platform);
     const record = active.get(platform);
     if (record) terminate(record, "插件已卸载");
     active.delete(platform);
