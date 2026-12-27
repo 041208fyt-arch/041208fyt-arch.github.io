@@ -79,7 +79,7 @@
       const initTimer = setTimeout(function () {
         terminate(record, "插件初始化超时");
         reject(new Error("插件初始化超时"));
-      }, 10000);
+      }, 30000);
 
       worker.addEventListener("message", function (event) {
         const message = event.data || {};
@@ -177,6 +177,7 @@
     if (prepared.hash !== config.hash) {
       throw new Error("插件源码已发生变化，请重新审核并更新：" + (config.name || platform));
     }
+    prepared.hosts = Array.from(new Set([...(prepared.hosts || []), ...((config.hosts || []).map(String))]));
     const record = await boot(prepared, platform);
     active.set(platform, record);
     return record;
