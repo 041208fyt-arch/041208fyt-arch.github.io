@@ -61,7 +61,7 @@ jobs:
 
           assert.ok(runtime.includes('authorizePlaybackUrl'));
           assert.ok(runtime.includes('const booting = new Map()'));
-          assert.ok(runtime.includes('ensureSingleFlight'));
+          assert.ok(runtime.includes('const inFlight = booting.get(platform)'));
           assert.ok(runtime.includes('type: "cancel"'));
           assert.ok(worker.includes('message.type === "cancel"'));
           assert.ok(worker.includes('activeCalls'));
