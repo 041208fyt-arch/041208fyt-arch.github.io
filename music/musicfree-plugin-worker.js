@@ -3,6 +3,12 @@
   let pluginDefinition = null;
   let allowedHosts = [];
   const nativeFetch = self.fetch.bind(self);
+  const sendToHost = self.postMessage.bind(self);
+  Object.defineProperty(self, "postMessage", {
+    value: function () { throw new Error("插件不能直接向宿主发送内部消息"); },
+    writable: false,
+    configurable: false
+  });
 
   function isPrivateHost(host) {
     host = String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
@@ -35,7 +41,7 @@
     if (url.protocol !== "https:") throw new Error("插件网络请求仅允许 HTTPS");
     if (isPrivateHost(host)) throw new Error("插件不能访问本地或内网地址");
     const allowed = allowedHosts.some(function (base) {
-      return host === base || host.endsWith("." + base);
+      return host === base;
     });
     if (!allowed) {
       const permissionId = nextPermissionId++;
@@ -49,7 +55,7 @@
           pendingPermissions.delete(permissionId);
           resolve(!!value);
         });
-        self.postMessage({ type: "permission-request", id: permissionId, host: host });
+        sendToHost({ type: "permission-request", id: permissionId, host: host });
       });
       if (!granted) throw new Error("未获准访问插件域名：" + host);
       allowedHosts.push(host);
@@ -119,7 +125,13 @@
         if (config.signal.aborted) controller.abort();
         else config.signal.addEventListener("abort", function () { controller.abort(); }, { once: true });
       }
-      const headers = new Headers(config.headers || {});
+      const safeHeaders = {};
+      const blockedHeaders = new Set(["host", "content-length", "connection", "transfer-encoding",
+        "user-agent", "origin", "referer", "cookie", "set-cookie", "accept-encoding"]);
+      Object.keys(config.headers || {}).forEach(function (key) {
+        if (!blockedHeaders.has(String(key).toLowerCase())) safeHeaders[key] = config.headers[key];
+      });
+      const headers = new Headers(safeHeaders);
       let body = config.data;
       if (body && typeof body === "object" &&
           !(body instanceof ArrayBuffer) && !(body instanceof Blob) &&
@@ -172,6 +184,8 @@
     request.put = function (url, data, config) { return request(Object.assign({}, config || {}, { method: "PUT", url: url, data: data })); };
     request.patch = function (url, data, config) { return request(Object.assign({}, config || {}, { method: "PATCH", url: url, data: data })); };
     request.create = function (config) { return makeAxios(Object.assign({}, defaults, config || {})); };
+    request.request = request;
+    request.default = request;
     request.all = Promise.all.bind(Promise);
     request.spread = function (fn) { return function (items) { return fn.apply(null, items); }; };
     request.isAxiosError = function (error) { return !!(error && error.response); };
@@ -303,9 +317,9 @@
           throw new Error("插件没有导出有效的 MusicFree 定义对象");
         }
         const meta = plainMeta(pluginDefinition);
-        self.postMessage({ type: "ready", meta: meta });
+        sendToHost({ type: "ready", meta: meta });
       } catch (error) {
-        self.postMessage({ type: "init-error", error: String(error && error.message || error) });
+        sendToHost({ type: "init-error", error: String(error && error.message || error) });
       }
       return;
     }
@@ -316,9 +330,9 @@
         const fn = pluginDefinition[message.method];
         if (typeof fn !== "function") throw new Error("插件不支持 " + message.method);
         const result = await fn.apply(pluginDefinition, Array.isArray(message.args) ? message.args : []);
-        self.postMessage({ type: "result", id: id, value: result });
+        sendToHost({ type: "result", id: id, value: result });
       } catch (error) {
-        self.postMessage({ type: "call-error", id: id, error: String(error && error.message || error) });
+        sendToHost({ type: "call-error", id: id, error: String(error && error.message || error) });
       }
     }
   });
