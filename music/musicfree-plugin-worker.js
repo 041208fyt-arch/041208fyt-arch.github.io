@@ -2,6 +2,8 @@
   "use strict";
   let pluginDefinition = null;
   let allowedHosts = [];
+  const activeCalls = new Map();
+  let activeInvocationId = null;
   const nativeFetch = self.fetch.bind(self);
   const sendToHost = self.postMessage.bind(self);
   Object.defineProperty(self, "postMessage", {
@@ -35,43 +37,71 @@
   let nextPermissionId = 1;
   const pendingPermissions = new Map();
 
-  async function assertAllowed(input) {
+  async function assertAllowed(input, signal) {
     const url = asUrl(input);
     const host = url.hostname.toLowerCase();
     if (url.protocol !== "https:") throw new Error("插件网络请求仅允许 HTTPS");
     if (isPrivateHost(host)) throw new Error("插件不能访问本地或内网地址");
-    const allowed = allowedHosts.some(function (base) {
-      return host === base;
-    });
+    const allowed = allowedHosts.some(function (base) { return host === base; });
     if (!allowed) {
       const permissionId = nextPermissionId++;
       const granted = await new Promise(function (resolve) {
-        const timer = setTimeout(function () {
+        let settled = false;
+        let timer = null;
+        const finish = function (value) {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
           pendingPermissions.delete(permissionId);
-          resolve(false);
-        }, 25000);
-        pendingPermissions.set(permissionId, function (value) {
-          clearTimeout(timer);
-          pendingPermissions.delete(permissionId);
+          if (signal) signal.removeEventListener("abort", onAbort);
           resolve(!!value);
-        });
-        sendToHost({ type: "permission-request", id: permissionId, host: host });
+        };
+        const onAbort = function () { finish(false); };
+        timer = setTimeout(function () { finish(false); }, 25000);
+        pendingPermissions.set(permissionId, finish);
+        if (signal) {
+          if (signal.aborted) finish(false);
+          else signal.addEventListener("abort", onAbort, { once: true });
+        }
+        if (!settled) sendToHost({ type: "permission-request", id: permissionId, host: host });
       });
       if (!granted) throw new Error("未获准访问插件域名：" + host);
       allowedHosts.push(host);
     }
+    if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
     return url;
   }
 
   async function restrictedFetch(input, init) {
-    const url = await assertAllowed(input);
-    const options = Object.assign({}, init || {}, {
-      credentials: "omit",
-      redirect: "error"
-    });
-    const response = await nativeFetch(url.href, options);
-    if (response.url) await assertAllowed(response.url);
-    return response;
+    const invocationId = activeInvocationId;
+    const callController = invocationId == null ? null : activeCalls.get(invocationId);
+    const signal = callController ? callController.signal : null;
+    const url = await assertAllowed(input, signal);
+    const options = Object.assign({}, init || {}, { credentials: "omit", redirect: "error" });
+    let linkedController = null, detachSignals = null;
+    if (signal) {
+      const externalSignal = options.signal || null;
+      if (!externalSignal) options.signal = signal;
+      else if (externalSignal !== signal) {
+        linkedController = new AbortController();
+        const abortBoth = function () { linkedController.abort(); };
+        if (externalSignal.aborted || signal.aborted) linkedController.abort();
+        else {
+          externalSignal.addEventListener("abort", abortBoth, { once: true });
+          signal.addEventListener("abort", abortBoth, { once: true });
+        }
+        detachSignals = function () {
+          externalSignal.removeEventListener("abort", abortBoth);
+          signal.removeEventListener("abort", abortBoth);
+        };
+        options.signal = linkedController.signal;
+      }
+    }
+    try {
+      const response = await nativeFetch(url.href, options);
+      if (response.url) await assertAllowed(response.url, signal);
+      return response;
+    } finally { if (detachSignals) detachSignals(); }
   }
 
   try {
@@ -303,6 +333,16 @@
       if (resolvePermission) resolvePermission(message.allow === true);
       return;
     }
+    if (message.type === "allow-host") {
+      const host = String(message.host || "").toLowerCase();
+      if (host && !isPrivateHost(host) && allowedHosts.indexOf(host) < 0) allowedHosts.push(host);
+      return;
+    }
+    if (message.type === "cancel") {
+      const controller = activeCalls.get(message.id);
+      if (controller) controller.abort();
+      return;
+    }
     if (message.type === "init") {
       try {
         allowedHosts = Array.isArray(message.allowedHosts)
@@ -325,15 +365,23 @@
     }
     if (message.type === "call") {
       const id = message.id;
+      const controller = new AbortController();
+      activeCalls.set(id, controller);
       try {
         if (!pluginDefinition) throw new Error("插件运行环境尚未初始化");
         const fn = pluginDefinition[message.method];
         if (typeof fn !== "function") throw new Error("插件不支持 " + message.method);
-        const result = await fn.apply(pluginDefinition, Array.isArray(message.args) ? message.args : []);
-        sendToHost({ type: "result", id: id, value: result });
+        const previousInvocation = activeInvocationId;
+        let pendingResult;
+        activeInvocationId = id;
+        try { pendingResult = fn.apply(pluginDefinition, Array.isArray(message.args) ? message.args : []); }
+        finally { activeInvocationId = previousInvocation; }
+        const result = await pendingResult;
+        if (!controller.signal.aborted) sendToHost({ type: "result", id: id, value: result });
       } catch (error) {
-        sendToHost({ type: "call-error", id: id, error: String(error && error.message || error) });
-      }
+        if (!controller.signal.aborted)
+          sendToHost({ type: "call-error", id: id, error: String(error && error.message || error) });
+      } finally { activeCalls.delete(id); }
     }
   });
 })();
