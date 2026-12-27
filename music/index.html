@@ -1959,6 +1959,18 @@ function init(){
     else if(cached&&cached.candidates.length)currentVideoId=cached.candidates[cached.idx||0].videoId;
     loadLyrics(currentTrack);
   }
+  /* Spotify full sync seed (pulled via connected account, no 100 cap) */
+  fetch("my-playlists.json?v=1").then(r=>r.ok?r.json():[]).then(list=>{
+    if(!Array.isArray(list)||!list.length)return;
+    let changed=false;
+    for(const sp of list){
+      const tracks=(sp.tracks||[]).map(t=>({title:t.title,artist:t.artist,durationMs:(t.duration||0)*1000,cover:""}));
+      const exist=S.playlists.find(x=>x.name===sp.name);
+      if(exist){if(exist.tracks.length!==tracks.length){exist.tracks=tracks;exist.synced=true;changed=true}}
+      else{S.playlists.push({id:"sync-"+sp.name,name:sp.name,cover:"",tracks,synced:true});changed=true}
+    }
+    if(changed){save();renderPlaylists();toast("Spotify 歌单已同步")}
+  }).catch(()=>{});
   if("serviceWorker" in navigator&&location.protocol.startsWith("http"))
     navigator.serviceWorker.register("sw.js").catch(()=>{});
   window.__app={S,doImport,doSearch,openPlaylist,startQueue,playAt,
