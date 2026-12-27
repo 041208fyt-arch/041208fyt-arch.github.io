@@ -1497,7 +1497,8 @@ function updateAheadBuffer(rec,el){
   rec.bufferCheckedAt=Date.now();
   if(rec.buffered){
     rec.prebufferLimited=false;
-    if(rec.bufferWatchCleanup)rec.bufferWatchCleanup();
+    if(rec.primeCancel)rec.primeCancel("buffered");
+    else if(rec.bufferWatchCleanup)rec.bufferWatchCleanup();
   }
   updatePreloadIndicator();
   return rec.buffered;
@@ -1532,7 +1533,8 @@ function watchNextBuffer(rec,el){
 }
 function primeNextAudio(rec,el,seq){
   if(rec.primePromise)return rec.primePromise;
-  if(!audioUnlocked||!el||el===audioEl)return Promise.resolve(false);
+  if(seq!==aheadSeq||aheadCache.get(rec.key)!==rec||!audioUnlocked||!el||el===audioEl)
+    return Promise.resolve(false);
   if(activeNextPrimeCancel)activeNextPrimeCancel("superseded");
   rec.primePromise=new Promise(resolve=>{
     let finished=false,timer=0;
@@ -1544,6 +1546,7 @@ function primeNextAudio(rec,el,seq){
         el.muted=false;el.volume=S.volume/100;
       }
       if(!rec.buffered&&reason!=="invalidated")rec.prebufferLimited=true;
+      if(rec.buffered&&rec.bufferWatchCleanup)rec.bufferWatchCleanup();
       rec.primeCancel=null;
       if(activeNextPrimeCancel===finish)activeNextPrimeCancel=null;
       if(reason==="invalidated"&&rec.bufferWatchCleanup)rec.bufferWatchCleanup();
