@@ -656,12 +656,63 @@ let ytPlayer=null,ytReady=false,playerState=-1;
 let playMode=null,playSeq=0,qualityLabel="",trackLoading=false; /* playMode: "audio" | "yt" */
 const audioEl=document.getElementById("audio-el");
 function setQuality(label,hq){qualityLabel=label;const el=$("#np-quality");el.textContent=label;el.classList.toggle("hq",!!hq)}
-function setTrackLoading(loading,message="正在加载音源…"){trackLoading=!!loading;const wrap=$("#np-cover-wrap");if(wrap)wrap.classList.toggle("loading",trackLoading);const label=$("#np-loading-text");if(label&&message)label.textContent=message;const mini=$("#mini");if(mini)mini.classList.toggle("loading",trackLoading);syncPlayButtons()}
-function curTime(){
-  if(playMode==="audio")return audioEl.currentTime||0;
-  if(playMode==="yt"&&ytReady&&ytPlayer&&ytPlayer.getCurrentTime)
-    try{return ytPlayer.getCurrentTime()||0}catch(e){}
-  return 0;
+function setTrackLoading(loading,message="正在加载音源…"){
+  trackLoading=!!loading;
+  const wrap=$("#np-cover-wrap");
+  if(wrap)wrap.classList.toggle("loading",trackLoading);
+  const label=$("#np-loading-text");
+  if(label&&message)label.textContent=message;
+  const mini=$("#mini");
+  if(mini)mini.classList.toggle("loading",trackLoading);
+  syncPlayButtons();
+}
+let playbackWatchdog=null,playbackWatchdogKey="",audioRetryPending=false;
+function clearPlaybackWatchdog(){
+  if(playbackWatchdog)clearTimeout(playbackWatchdog);
+  playbackWatchdog=null;playbackWatchdogKey="";
+}
+function isCurrentAudioEvent(){
+  return playMode==="audio"&&Number(audioEl.dataset.playToken)===playSeq&&
+    audioEl.dataset.playVideoId===currentVideoId;
+}
+function armPlaybackWatchdog(mode,id,timeout=16000){
+  const seq=playSeq,key=seq+"|"+mode+"|"+id;
+  if(playbackWatchdog&&playbackWatchdogKey===key)return;
+  clearPlaybackWatchdog();playbackWatchdogKey=key;
+  playbackWatchdog=setTimeout(()=>{
+    playbackWatchdog=null;playbackWatchdogKey="";
+    if(seq!==playSeq||currentVideoId!==id||!trackLoading)return;
+    if(mode==="audio"&&isCurrentAudioEvent())retryAudioSource(id,audioEl.currentTime||0,seq);
+    else if(mode==="yt"&&playMode==="yt"){
+      setTrackLoading(false);
+      toast("备用播放器连接超时，自动尝试下一首");
+      nextTrack(true);
+    }
+  },timeout);
+}
+function retryAudioSource(id,startAt,seq){
+  if(seq!==playSeq||playMode!=="audio"||currentVideoId!==id||audioRetryPending)return;
+  audioRetryPending=true;
+  clearPlaybackWatchdog();
+  if(!audioEl.dataset.localTried){
+    audioEl.dataset.localTried="1";
+    setTrackLoading(true,"当前音源连接失败，正在尝试备用音频…");
+    YouTubeSource.audioFormat(id,{local:true})
+      .then(fmt=>{
+        if(seq!==playSeq||playMode!=="audio"||currentVideoId!==id)return;
+        audioRetryPending=false;startAudio(fmt,id,startAt);
+      })
+      .catch(()=>{
+        audioRetryPending=false;
+        if(seq===playSeq&&currentVideoId===id)playViaIframe(id,startAt);
+      });
+  }else if(!audioEl.dataset.iframeTried){
+    audioEl.dataset.iframeTried="1";audioRetryPending=false;playViaIframe(id,startAt);
+  }else{
+    audioRetryPending=false;setTrackLoading(false);
+    toast("这首歌暂时无法播放，自动尝试下一首");
+    nextTrack(true);
+  }
 }
 function durTime(){
   if(playMode==="audio"&&isFinite(audioEl.duration)&&audioEl.duration)return audioEl.duration;
@@ -704,60 +755,118 @@ let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0;
 let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="";
 
+let ytScriptLoading=false;
 function loadYT(){
   if(window.YT&&YT.Player){createPlayer();return}
+  if(ytScriptLoading)return;
+  ytScriptLoading=true;
   const tag=document.createElement("script");tag.src="https://www.youtube.com/iframe_api";
+  tag.onerror=()=>{
+    ytScriptLoading=false;
+    if(playMode==="yt"){
+      clearPlaybackWatchdog();setTrackLoading(false);
+      toast("备用播放器加载失败，自动尝试下一首");
+      nextTrack(true);
+    }
+  };
+  window.onYouTubeIframeAPIReady=()=>{ytScriptLoading=false;createPlayer()};
   document.head.appendChild(tag);
-  window.onYouTubeIframeAPIReady=createPlayer;
 }
 audioEl.volume=S.volume/100;
-audioEl.addEventListener("playing",()=>{if(playMode==="audio"){setTrackLoading(false);setPlayingUI(true);preloadNextTrack()}});
-audioEl.addEventListener("waiting",()=>{if(playMode==="audio")setTrackLoading(true,"音频缓冲中…")});
-audioEl.addEventListener("stalled",()=>{if(playMode==="audio")setTrackLoading(true,"网络较慢，正在继续缓冲…")});
-audioEl.addEventListener("pause",()=>{if(playMode==="audio")setPlayingUI(false)});
-audioEl.addEventListener("ended",()=>{if(playMode==="audio")onTrackEnded()});
+audioEl.addEventListener("playing",()=>{
+  if(isCurrentAudioEvent()){
+    clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(true);preloadNextTrack();
+  }
+});
+audioEl.addEventListener("waiting",()=>{
+  if(isCurrentAudioEvent()){
+    setTrackLoading(true,"音频缓冲中…");armPlaybackWatchdog("audio",currentVideoId);
+  }
+});
+audioEl.addEventListener("stalled",()=>{
+  if(isCurrentAudioEvent()){
+    setTrackLoading(true,"网络较慢，正在继续缓冲…");armPlaybackWatchdog("audio",currentVideoId);
+  }
+});
+audioEl.addEventListener("pause",()=>{
+  if(isCurrentAudioEvent()){
+    clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(false);
+  }
+});
+audioEl.addEventListener("ended",()=>{
+  if(isCurrentAudioEvent()){clearPlaybackWatchdog();onTrackEnded()}
+});
 audioEl.addEventListener("error",()=>{
-  if(playMode!=="audio"||!currentVideoId)return;
-  /* Direct googlevideo URL may be IP-bound to the Invidious server:
-     retry once via the instance-proxied stream, then iframe. */
-  const id=currentVideoId,seq=playSeq,t=audioEl.currentTime||0;
-  if(!audioEl.dataset.localTried){
-    audioEl.dataset.localTried="1";
-    YouTubeSource.audioFormat(id,{local:true})
-      .then(fmt=>{if(seq===playSeq&&playMode==="audio")startAudio(fmt,id,t)})
-      .catch(()=>{if(seq===playSeq)playViaIframe(id,t)});
-  }else playViaIframe(id,t);
+  if(isCurrentAudioEvent())retryAudioSource(currentVideoId,audioEl.currentTime||0,playSeq);
 });
 function startAudio(fmt,id,startAt=0){
-  playMode="audio";currentVideoId=id;if(ytReady&&ytPlayer)try{ytPlayer.pauseVideo()}catch(e){}
-  const kbps=fmt.bitrate?Math.round(fmt.bitrate/1000):0,codec=(fmt.codec||"Audio").toUpperCase(),container=(fmt.container||"").toUpperCase();
+  playMode="audio";currentVideoId=id;
+  audioEl.dataset.playToken=String(playSeq);
+  audioEl.dataset.playVideoId=id;
+  audioRetryPending=false;
+  if(ytReady&&ytPlayer)try{ytPlayer.pauseVideo()}catch(e){}
+  const kbps=fmt.bitrate?Math.round(fmt.bitrate/1000):0;
+  const codec=(fmt.codec||"Audio").toUpperCase();
+  const container=(fmt.container||"").toUpperCase();
   setQuality(kbps?"音质 "+codec+" · "+kbps+"kbps"+(container?" · "+container:""):"音频流 "+codec,false);
   setTrackLoading(true,"音频已找到，正在缓冲…");
-  if(startAt>0)audioEl.addEventListener("loadedmetadata",()=>{try{audioEl.currentTime=startAt}catch(e){}},{once:true});
-  audioEl.src=fmt.url;audioEl.play().catch(()=>{setTrackLoading(false);setPlayingUI(false);toast("浏览器暂未开始播放，请再点一次播放")});
+  if(startAt>0)audioEl.addEventListener("loadedmetadata",()=>{
+    if(isCurrentAudioEvent())try{audioEl.currentTime=startAt}catch(e){}
+  },{once:true});
+  audioEl.src=fmt.url;
+  armPlaybackWatchdog("audio",id);
+  audioEl.play().catch(err=>{
+    if(!isCurrentAudioEvent())return;
+    if(err&&err.name==="NotAllowedError"){
+      clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(false);
+      toast("浏览器阻止了自动播放，请再点一次播放");
+    }else if(err&&err.name!=="AbortError"){
+      retryAudioSource(id,audioEl.currentTime||startAt||0,playSeq);
+    }
+  });
 }
 function playViaIframe(id,startAt=0){
-  playMode="yt";currentVideoId=id;setTrackLoading(true,"正在连接备用播放器…");audioEl.pause();
+  clearPlaybackWatchdog();playMode="yt";currentVideoId=id;audioRetryPending=false;
+  setTrackLoading(true,"正在连接备用播放器…");audioEl.pause();
   setQuality("YouTube 播放器",false);
-  const req={videoId:id,suggestedQuality:"hd1080"};if(startAt>0)req.startSeconds=startAt;
-  if(ytReady&&ytPlayer)ytPlayer.loadVideoById(req);else{pendingVideo=req;loadYT()}
+  const req={videoId:id,suggestedQuality:"hd1080"};
+  if(startAt>0)req.startSeconds=startAt;
+  armPlaybackWatchdog("yt",id);
+  if(ytReady&&ytPlayer)ytPlayer.loadVideoById(req);
+  else{pendingVideo=req;loadYT()}
 }
 function createPlayer(){
   if(ytPlayer)return;
   ytPlayer=new YT.Player("ytwrap",{width:"100%",height:"100%",
     playerVars:{playsinline:1,controls:0,rel:0,modestbranding:1},
     events:{
-      onReady:()=>{ytReady=true;try{ytPlayer.setVolume(S.volume)}catch(e){}
-        if(pendingVideo){ytPlayer.loadVideoById(pendingVideo);pendingVideo=null}},
+      onReady:()=>{
+        ytReady=true;ytScriptLoading=false;
+        try{ytPlayer.setVolume(S.volume)}catch(e){}
+        if(pendingVideo){ytPlayer.loadVideoById(pendingVideo);pendingVideo=null}
+      },
       onStateChange:e=>{
         if(playMode!=="yt")return;
-        if(e.data===1){setTrackLoading(false);try{ytPlayer.setPlaybackQuality("hd1080")}catch(err){}preloadNextTrack()}
-        else if(e.data===3){setTrackLoading(true,"视频音源缓冲中…")}
+        if(e.data===1){
+          clearPlaybackWatchdog();setTrackLoading(false);
+          try{ytPlayer.setPlaybackQuality("hd1080")}catch(err){}
+          preloadNextTrack();
+        }else if(e.data===3){
+          setTrackLoading(true,"视频音源缓冲中…");
+          armPlaybackWatchdog("yt",currentVideoId);
+        }else if(e.data===0){
+          clearPlaybackWatchdog();onTrackEnded();
+        }
         playerState=e.data;
         document.body.classList.toggle("paused",e.data!==1);
         syncPlayButtons();updateMediaSession();
-        if(e.data===0)onTrackEnded();},
-      onError:()=>{if(playMode!=="yt")return;setTrackLoading(false);toast("备用播放器也无法播放，自动下一首");setTimeout(()=>nextTrack(true),600)}
+      },
+      onError:()=>{
+        if(playMode!=="yt")return;
+        clearPlaybackWatchdog();setTrackLoading(false);
+        toast("备用播放器也无法播放，自动尝试下一首");
+        setTimeout(()=>nextTrack(true),600);
+      }
     }});
 }
 let pendingVideo=null;
@@ -765,7 +874,7 @@ let pendingVideo=null;
    this browser reports as playable (Opus/Vorbis/AAC), then fall back
    to the YouTube iframe. In MV mode, play the visible video instead. */
 async function playVideoId(id,{startAt=0}={}){
-  currentVideoId=id;const seq=++playSeq;delete audioEl.dataset.localTried;
+  currentVideoId=id;const seq=++playSeq;clearPlaybackWatchdog();audioRetryPending=false;delete audioEl.dataset.localTried;delete audioEl.dataset.iframeTried;
   setTrackLoading(true,"正在选择设备支持的最佳音质…");
   if($("#np-cover-wrap").classList.contains("mv")){playViaIframe(id,startAt);return}
   setQuality("音质加载中…",false);
@@ -814,7 +923,7 @@ async function preloadNextTrack(){
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
-  pauseCurrent();playSeq++;playMode=null;currentVideoId=null;setPlayingUI(false);
+  clearPlaybackWatchdog();pauseCurrent();playSeq++;playMode=null;currentVideoId=null;audioRetryPending=false;setPlayingUI(false);
   const seq=++matchSeq;
   qIndex=index;currentTrack=queue[index];setTrackLoading(true,"正在匹配歌曲音源…");
   playedSet.add(index);
