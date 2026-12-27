@@ -350,8 +350,8 @@
         const source = String(message.source || "").replace(/^#!.*\n/, "");
         if (/\bimport\s*\(/.test(source)) throw new Error("暂不支持使用动态 import 的插件");
         const module = { exports: {} };
-        const factory = new Function("module", "exports", "require", "axios", "__filename", "__dirname", source);
-        factory(module, module.exports, requireModule, makeAxios(), "musicfree-plugin.js", "/plugins");
+        const factory = new Function("module", "exports", "require", "__filename", "__dirname", source);
+        factory(module, module.exports, requireModule, "musicfree-plugin.js", "/plugins");
         pluginDefinition = module.exports && (module.exports.default || module.exports);
         if (!pluginDefinition || typeof pluginDefinition !== "object") {
           throw new Error("插件没有导出有效的 MusicFree 定义对象");
