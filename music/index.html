@@ -2285,13 +2285,13 @@ function init(){
     loadLyrics(currentTrack);
   }
   /* Spotify full sync seed (pulled via connected account, no 100 cap) */
-  fetch("my-playlists.json?v=1").then(r=>r.ok?r.json():[]).then(list=>{
+  fetch("my-playlists.json?v=2").then(r=>r.ok?r.json():[]).then(list=>{
     if(!Array.isArray(list)||!list.length)return;
     let changed=false;
     for(const sp of list){
-      const tracks=(sp.tracks||[]).map(t=>({title:t.title,artist:t.artist,durationMs:(t.duration||0)*1000,cover:""}));
+      const tracks=(sp.tracks||[]).map(t=>({title:t.title,artist:t.artist,durationMs:(t.duration||0)*1000,cover:t.cover||""}));
       const exist=S.playlists.find(x=>x.name===sp.name);
-      if(exist){if(exist.tracks.length!==tracks.length){exist.tracks=tracks;exist.synced=true;changed=true}}
+      if(exist){if(exist.tracks.length!==tracks.length||exist.tracks.some((t,i)=>tracks[i]&&tracks[i].cover&&!t.cover)){exist.tracks=tracks;exist.synced=true;changed=true}}
       else{S.playlists.push({id:"sync-"+sp.name,name:sp.name,cover:"",tracks,synced:true});changed=true}
     }
     if(changed){save();renderPlaylists();toast("Spotify 歌单已同步")}
