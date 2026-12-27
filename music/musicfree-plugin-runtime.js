@@ -88,8 +88,8 @@
           const pluginName = record.meta && (record.meta.name || record.meta.platform) || "MusicFree 插件";
           let allow = false;
           try {
-            allow = !!global.confirm(pluginName + " 请求访问域名：\\n" + hostName +
-              "\\n\\n插件会向该域名发送搜索词或歌曲信息。只允许你信任的公共 HTTPS 服务。是否允许？");
+            allow = !!global.confirm(pluginName + " 请求访问域名：\n" + hostName +
+              "\n\n插件会向该域名发送搜索词或歌曲信息。只允许你信任的公共 HTTPS 服务。是否允许？");
           } catch (e) {}
           if (record.worker) {
             try { record.worker.postMessage({ type: "permission-response", id: message.id, allow: allow }); } catch (e) {}
