@@ -2125,13 +2125,10 @@ async function changeVersion(){
     const cands=(S.match[key]&&S.match[key].candidates)||[];
     const curIdx=(S.match[key]&&S.match[key].idx)||0;
     const items=[];
-    cands.forEach((c,i)=>{
-      items.push({label:(i===curIdx?"● ":"○ ")+"YouTube · "+(c.channel||"未知频道")+" — "+String(c.title||"").slice(0,40),
-        fn:()=>{S.match[key].idx=i;delete S.match[key].pluginChoice;save();
-          playVideoId(c.videoId);toast("已选 YouTube 版本")}});
-    });
+    const pcNow=(S.match[key]||{}).pluginChoice;
     pluginItems.forEach(m=>{
-      items.push({label:"○ 网易云 · "+m.artist+" — "+String(m.title||"").slice(0,40),
+      const isCur=pcNow&&String(pcNow.id)===String(m.id);
+      items.push({label:(isCur?"● ":"○ ")+"网易云 · "+m.artist+" — "+String(m.title||"").slice(0,40),
         fn:async()=>{S.match[key]=S.match[key]||{candidates:[],idx:0};
           S.match[key].pluginChoice=m;save();busy("网易云版本加载中…");
           try{const fmt=await resolveMusicFreeMedia(m);
@@ -2139,6 +2136,11 @@ async function changeVersion(){
             startAudio(fmt,currentVideoId,0);toast("已选网易云版本");
           }catch(e){toast("网易云版本播放失败："+(e.message||""))}
           finally{busy(null)}}});
+    });
+    cands.forEach((c,i)=>{
+      items.push({label:(!pcNow&&i===curIdx?"● ":"○ ")+"YouTube · "+(c.channel||"未知频道")+" — "+String(c.title||"").slice(0,40),
+        fn:()=>{S.match[key].idx=i;delete S.match[key].pluginChoice;save();
+          playVideoId(c.videoId);toast("已选 YouTube 版本")}});
     });
     if(!items.length){toast("没有可选版本");return}
     openSheet("选择版本",currentTrack.title+" · "+(currentTrack.artist||""),items);
