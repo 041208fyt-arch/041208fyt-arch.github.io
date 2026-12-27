@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://api.allorigins.win" crossorigin>
 <style>
 :root{
-  --bg:#000;--s1:#121212;--s2:#181818;--s3:#1f1f1f;--card:#252525;
+  --bg:#121212;--s1:#121212;--s2:#181818;--s3:#1f1f1f;--card:#252525;
   --green:#1ed760;--green2:#1db954;--text:#fff;--sub:#b3b3b3;--sub2:#cbcbcb;
   --red:#f3727f;--orange:#ffa42b;
   --shadow:rgba(0,0,0,.5) 0 8px 24px;--shadow2:rgba(0,0,0,.3) 0 8px 8px;
@@ -33,7 +33,7 @@ button{font-family:inherit;border:0;background:none;color:inherit;cursor:pointer
 input,textarea{font-family:inherit}
 img{display:block}
 ::-webkit-scrollbar{display:none}
-#app{width:100%;max-width:min(560px,100vw);margin:0 auto;overflow-x:clip;min-height:100dvh;background:linear-gradient(180deg,#1a2b1f 0,#121212 300px);position:relative}
+#app{width:100%;max-width:min(560px,100vw);margin:0 auto;overflow-x:clip;min-height:100dvh;background:#121212;position:relative}
 .view{display:none;max-width:100%;overflow-x:clip;padding:calc(var(--safe-t) + 14px) 16px 190px}
 .view.on{display:block}
 h1.logo{font-size:24px;font-weight:700;margin:4px 0 14px;display:flex;align-items:center;gap:10px}
@@ -60,9 +60,9 @@ h2.sec{font-size:20px;font-weight:700;margin:24px 0 12px}
 .import-row .pill-input{flex:1;min-width:0}
 textarea.pill-input{border-radius:16px;resize:vertical;min-height:84px;line-height:1.5}
 .pl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-width:100%}
-.pl-card{display:flex;align-items:center;gap:10px;background:#2a2a2a;border-radius:4px;padding:0 10px 0 0;text-align:left;width:100%;min-width:0;max-width:100%;overflow:hidden;height:56px}
+.pl-card{display:flex;align-items:center;gap:10px;background:#2a2a2a;border-radius:4px;padding:0 10px 0 0;text-align:left;width:100%;min-width:0;max-width:100%;overflow:hidden;height:64px}
 .pl-card:active{background:var(--s3)}
-.pl-card img,.pl-card .nocover{display:block;width:56px;height:56px;flex:none;border-radius:4px 0 0 4px;object-fit:cover;background:linear-gradient(135deg,#450af5,#8e8ee5)}
+.pl-card img,.pl-card .nocover{display:block;width:64px;height:64px;flex:none;border-radius:4px 0 0 4px;object-fit:cover;background:linear-gradient(135deg,#450af5,#8e8ee5)}
 .pl-card .t{font-weight:700;font-size:13.5px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .pl-card .s{display:none}
 .nocover{background:linear-gradient(135deg,#450af5,#1e3264 55%,#148a72);color:rgba(255,255,255,.92);
@@ -95,7 +95,7 @@ body.paused .bars i{animation-play-state:paused}
 .pl-head img.cover,.pl-head .nocover{width:190px;height:190px;border-radius:6px;object-fit:cover;margin:0 auto;box-shadow:var(--shadow);background:linear-gradient(135deg,#450af5,#8e8ee5)}
 .pl-head h1{font-size:26px;font-weight:700;margin:18px 0 6px;line-height:1.2}
 .pl-actions{display:flex;align-items:center;gap:18px;margin-top:14px}
-.play-big{width:56px;height:56px;border-radius:50%;background:var(--green);display:grid;place-items:center;margin-left:auto;box-shadow:var(--shadow2);flex:none}
+.play-big{width:64px;height:64px;border-radius:50%;background:var(--green);display:grid;place-items:center;margin-left:auto;box-shadow:var(--shadow2);flex:none}
 .play-big:active{transform:scale(.94)}
 .play-big svg{width:26px;height:26px}
 .icon-btn{width:42px;height:42px;display:grid;place-items:center;color:var(--sub);position:relative;flex:none}
@@ -225,13 +225,18 @@ body.paused .bars i{animation-play-state:paused}
 details{margin-top:14px}
 #view-plugins .btn{white-space:nowrap}
 summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:6px 0}
+.home-chips{display:flex;gap:8px;align-items:center;padding:14px 16px 12px}
+.avatar-t{width:36px;height:36px;border-radius:50%;background:#f15a29;color:#000;font-weight:800;display:grid;place-items:center;font-size:16px;flex:none}
+.hchip{background:#2a2a2a;color:#fff;border-radius:500px;padding:8px 16px;font-size:14px;font-weight:600}
+.hchip.on{background:#1ed760;color:#000}
 </style>
 </head>
 <body class="paused">
 <div id="app">
   <!-- HOME -->
   <section class="view on" id="view-home">
-    <h1 class="logo"><span class="dot"><svg viewBox="0 0 24 24" fill="#000"><path d="M8 5.5v13l11-6.5z"/></svg></span>My Music</h1>
+    <div class="home-chips"><span class="avatar-t">T</span><span class="hchip on">全部</span><span class="hchip">音乐</span></div>
+    <h1 class="logo" style="display:none"><span class="dot"><svg viewBox="0 0 24 24" fill="#000"><path d="M8 5.5v13l11-6.5z"/></svg></span>My Music</h1>
     <h2 class="sec">你的歌单</h2>
     <div id="home-playlists"></div>
   </section>
