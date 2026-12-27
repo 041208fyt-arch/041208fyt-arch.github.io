@@ -1775,8 +1775,9 @@ function openSheet(title,sub,items){
 }
 function closeSheet(){$("#sheet").classList.remove("on");$("#sheet-mask").classList.remove("on")}
 let musicFreePermissionFinish=null,musicFreeInstallFinish=null;
+let musicFreePermissionQueue=Promise.resolve();
 function musicFreeAskPermission(pluginName,hostName){
-  return new Promise(resolve=>{
+  const ask=()=>new Promise(resolve=>{
     let settled=false,timer=null;
     const finish=allowed=>{
       if(settled)return;settled=true;
@@ -1791,6 +1792,9 @@ function musicFreeAskPermission(pluginName,hostName){
       [{label:"允许访问此域名",fn:()=>finish(true)},
        {label:"拒绝访问",danger:true,fn:()=>finish(false)}]);
   });
+  const pending=musicFreePermissionQueue.then(ask,ask);
+  musicFreePermissionQueue=pending.then(()=>undefined,()=>undefined);
+  return pending;
 }
 function musicFreeConfirmInstall(url,hash,hosts){
   return new Promise(resolve=>{
