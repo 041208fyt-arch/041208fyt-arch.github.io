@@ -428,6 +428,23 @@ const Net={
   }
 };
 
+/* Cloudflare Worker resolver: server-side match+format, client chain
+   below stays as fallback. Key is obfuscation only (CORS+rate-limit
+   are the real fence), see music-worker README. */
+const WORKER_BASE="https://my-music-resolver.theo-music-66fef5.workers.dev";
+const WORKER_KEY="NOzC8J4ak70c4jly2Dh1B9iAP3cMlO0d";
+async function workerGet(path,{signal=null,timeoutMs=6000}={}){
+  const c=new AbortController(),id=setTimeout(()=>c.abort(),timeoutMs),abort=()=>c.abort();
+  if(signal){if(signal.aborted)c.abort();else signal.addEventListener("abort",abort,{once:true})}
+  try{
+    const res=await fetch(WORKER_BASE+path,{headers:{"X-Music-Key":WORKER_KEY},signal:c.signal});
+    if(!res.ok)throw new Error("worker "+res.status);
+    const data=await res.json();
+    if(!data||data.ok!==true)throw new Error((data&&data.error&&data.error.message)||"worker error");
+    return data;
+  }finally{clearTimeout(id);if(signal)signal.removeEventListener("abort",abort)}
+}
+
 const SpotifySource={
   parseLink(input){
     const m=String(input).match(/(playlist|album|track)[/:]([A-Za-z0-9]{10,})/);
@@ -436,6 +453,15 @@ const SpotifySource={
   async importLink(input,onRetry){
     const p=this.parseLink(input);
     if(!p)throw new Error("没认出 Spotify 链接，请粘贴歌单/专辑分享链接");
+    try{
+      const d=await workerGet(`/playlist?id=${encodeURIComponent(p.id)}&type=${p.type}`);
+      const tracks=(d.tracks||[]).filter(t=>t&&t.title).map(t=>({
+        uri:t.uri||"",title:t.title,artist:t.artist||"",
+        durationMs:t.durationMs||((t.duration||0)*1000),cover:t.cover||d.cover||""}));
+      if(!tracks.length)throw new Error("worker 没读到歌曲");
+      return{id:uid(),name:d.name||"未命名歌单",cover:d.cover||"",source:"spotify",
+        spotifyId:p.id,spotifyType:p.type,tracks,importedAt:Date.now()};
+    }catch(e){/* worker down/slow: fall back to proxy chain below */}
     const html=await Net.viaProxy(`https://open.spotify.com/embed/${p.type}/${p.id}`,
       {validate:t=>t.includes("__NEXT_DATA__"),onRetry});
     const m=html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
@@ -605,6 +631,16 @@ const YouTubeSource={
     }
   },
   async searchInvidious(query,signal=null){
+    try{
+      const d=await workerGet("/search?q="+encodeURIComponent(query),{signal});
+      const videos=(d.results||[]).filter(v=>v&&v.videoId).map(v=>({
+        videoId:v.videoId,title:v.title||"",channel:v.channel||"",seconds:v.seconds||0}));
+      if(videos.length)return videos.slice(0,20);
+      throw new Error("服务器搜索无结果");
+    }catch(e){
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      /* fall through to instance race below */
+    }
     const path="/api/v1/search?q="+encodeURIComponent(query)+"&type=video";
     return this.raceApi(path,data=>{
       if(!Array.isArray(data))throw new Error("搜索结果格式异常");
@@ -1194,13 +1230,45 @@ async function playVideoId(id,{startAt=0}={}){
   catch(e){if(seq!==playSeq)return;playViaIframe(id,startAt)}
 }
 
+/* Pick best device-supported format from Worker /resolve response and
+   seed _fmtCache so audioFormat() returns instantly. */
+function seedWorkerFormat(videoId,formats){
+  const picked=(formats||[]).map(f=>{
+    if(!f||!f.url||!f.mimeType)return null;
+    let support="";try{support=audioEl.canPlayType(f.mimeType)}catch(e){}
+    if(!support)return null;
+    return{url:f.url,itag:String(f.itag||""),bitrate:Number(f.bitrate)||0,
+      codec:String(f.codec||"").toUpperCase(),container:String(f.container||"").toLowerCase(),
+      mimeType:f.mimeType,support,
+      qualityScore:(Number(f.qualityScore)||Number(f.bitrate)||0)+(support==="probably"?2:0)};
+  }).filter(Boolean).sort((a,b)=>b.qualityScore-a.qualityScore||b.bitrate-a.bitrate)[0];
+  if(picked)YouTubeSource._fmtCache.set(videoId,{format:picked,expiresAt:Date.now()+4*60*1000});
+  return picked||null;
+}
+async function workerResolve(track,signal){
+  const dur=track.durationMs?Math.round(track.durationMs/1000):0;
+  const d=await workerGet("/resolve?title="+encodeURIComponent(track.title||"")+
+    "&artist="+encodeURIComponent(track.artist||"")+(dur?"&duration="+dur:""),{signal});
+  if(!d.videoId)throw new Error("服务器没匹配到版本");
+  return d;
+}
+
 async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={}){
   const key=trackKey(track);
   if(track.videoId)return track.videoId;
   const cached=S.match[key];
   if(cached&&cached.candidates&&cached.candidates.length){
     if(forceNext){cached.idx=((cached.idx||0)+1)%cached.candidates.length;save();return cached.candidates[cached.idx].videoId}
-    return cached.candidates[cached.idx||0].videoId;
+    const chosen=cached.candidates[cached.idx||0].videoId;
+    const fmtHit=YouTubeSource._fmtCache.get(chosen);
+    if(!fmtHit||fmtHit.expiresAt<=Date.now()){
+      /* match cached but no stream yet: one Worker call beats instance race.
+         Only use its formats if it picked the same version (换版本 choice wins). */
+      try{const d=await workerResolve(track,signal);
+        if(d.videoId===chosen)seedWorkerFormat(chosen,d.formats);
+      }catch(e){if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError")}
+    }
+    return chosen;
   }
   const existing=YouTubeSource._matchPending.get(key);
   if(existing){
@@ -1210,6 +1278,22 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
   if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
   const entry={promise:null,signal};
   entry.promise=(async()=>{
+    try{
+      const d=await workerResolve(track,signal);
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      let cands=(d.candidates||[]).filter(c=>c&&c.videoId)
+        .map(c=>({videoId:c.videoId,title:c.title||"",channel:c.channel||""}));
+      if(!cands.some(c=>c.videoId===d.videoId))
+        cands.unshift({videoId:d.videoId,title:d.title||"",channel:d.channel||""});
+      else cands=[cands.find(c=>c.videoId===d.videoId),
+        ...cands.filter(c=>c.videoId!==d.videoId)];
+      S.match[key]={candidates:cands,idx:0,art:(S.match[key]||{}).art};
+      seedWorkerFormat(d.videoId,d.formats);
+      save();return d.videoId;
+    }catch(e){
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      /* worker unavailable: existing client chain below */
+    }
     const cands=await YouTubeSource.match(track,null,{signal});
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     S.match[key]={candidates:cands.map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
@@ -1389,7 +1473,7 @@ async function playAt(index,{fromHistory=false}={}){
   activeMatchController=matchController;
   clearPlaybackWatchdog();pauseCurrent();playSeq++;playMode=null;currentVideoId=null;audioRetryPending=false;setPlayingUI(false);
   const seq=++matchSeq;
-  qIndex=index;currentTrack=queue[index];setTrackLoading(true,"匹配中…");
+  qIndex=index;currentTrack=queue[index];setTrackLoading(true,"服务器匹配中…");
   playedSet.add(index);
   if(!fromHistory&&history[history.length-1]!==index)history.push(index);
   pushRecent(currentTrack);
@@ -1928,7 +2012,7 @@ async function doSearch(q){
   searchController=new AbortController();
   const controller=searchController,seq=++searchSeq;
   showView("search");$("#search-q").value=q;
-  $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在并行搜索可用音源…</p>';
+  $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">服务器搜索中…</p>';
   const renderSnapshot=snapshot=>{
     if(seq!==searchSeq||controller.signal.aborted)return;
     searchTracks=snapshot.tracks.slice();
@@ -1960,7 +2044,7 @@ async function doSearch(q){
 async function doImport(){
   const url=$("#import-url").value.trim();
   if(!url){toast("先粘贴 Spotify 链接");return}
-  busy("导入歌单中…");
+  busy("服务器导入歌单中…");
   $("#import-btn").disabled=true;
   try{
     const p=await SpotifySource.importLink(url,n=>busy(`导入重试中（${n}），代理有点慢…`));
