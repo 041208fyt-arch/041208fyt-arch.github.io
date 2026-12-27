@@ -2002,7 +2002,7 @@ async function playAt(index,{fromHistory=false}={}){
     currentProviderId=pc.providerId;currentVideoId=pc.uri||pc.id;
     startAudio(fmt,currentVideoId,0);return true;
   };
-  if(localStorage.getItem("mm-src-pri")!=="yt"&&(S.musicFreePlugins||[]).some(r=>r.enabled!==false)){
+  if(localStorage.getItem("mm-src-pri2")!=="yt"&&(S.musicFreePlugins||[]).some(r=>r.enabled!==false)){
     try{
       let choice=pc;
       if(!choice){
@@ -2795,7 +2795,7 @@ function init(){
   $("#quick-chips").innerHTML=chipHtml;$("#search-chips").innerHTML=chipHtml;
   $$("[data-chip]").forEach(el=>el.onclick=()=>doSearch(el.dataset.chip));
   $$(".tab").forEach(t=>t.onclick=()=>showView(t.dataset.tab));
-  (()=>{const b=$("#smooth-toggle");if(b){const sync=()=>b.textContent="流畅优先："+(localStorage.getItem("mm-smooth")==="1"?"开（128kbps）":"关（最高音质）");sync();b.onclick=()=>{localStorage.setItem("mm-smooth",localStorage.getItem("mm-smooth")==="1"?"0":"1");sync();toast("下一首开始生效")}}})();(()=>{const b=$("#source-priority");if(b){const sync=()=>b.textContent="音源优先："+(localStorage.getItem("mm-src-pri")!=="yt"?"网易云插件":"YouTube");sync();b.onclick=()=>{localStorage.setItem("mm-src-pri",localStorage.getItem("mm-src-pri")!=="yt"?"yt":"plugin");sync();toast("下一首开始生效")};}})();$("#open-plugins").onclick=()=>showView("plugins");
+  (()=>{const b=$("#smooth-toggle");if(b){const sync=()=>b.textContent="流畅优先："+(localStorage.getItem("mm-smooth")==="1"?"开（128kbps）":"关（最高音质）");sync();b.onclick=()=>{localStorage.setItem("mm-smooth",localStorage.getItem("mm-smooth")==="1"?"0":"1");sync();toast("下一首开始生效")}}})();(()=>{const b=$("#source-priority");if(b){const sync=()=>b.textContent="音源优先："+(localStorage.getItem("mm-src-pri2")!=="yt"?"网易云插件":"YouTube");sync();b.onclick=()=>{localStorage.setItem("mm-src-pri2",localStorage.getItem("mm-src-pri2")!=="yt"?"yt":"plugin");sync();toast("下一首开始生效")};}})();$("#open-plugins").onclick=()=>showView("plugins");
   $("#plugins-back").onclick=()=>showView("library");
   $("#import-btn").onclick=doImport;
   $("#import-url").addEventListener("keydown",e=>{if(e.key==="Enter")doImport()});
