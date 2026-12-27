@@ -581,9 +581,10 @@ const YouTubeSource={
     const query=(artist?artist+" - ":"")+track.title+" official audio";
     const cands=await this.search(query,onRetry,{signal});
     if(!cands.length)throw new Error("没找到可播放的版本");
+    const durationDistance=c=>track.durationMs&&Number.isFinite(Number(c.seconds))
+      ?Math.abs(Number(c.seconds)-track.durationMs/1000):Number.MAX_SAFE_INTEGER;
     const ranked=cands.map(c=>({...c,score:this.score(track,c)}))
-      .sort((a,b)=>b.score-a.score||
-        (track.durationMs?Math.abs(a.seconds-track.durationMs/1000)-Math.abs(b.seconds-track.durationMs/1000):0));
+      .sort((a,b)=>b.score-a.score||durationDistance(a)-durationDistance(b));
     return ranked.slice(0,8);
   },
   /* Select the best estimated-quality audio-only format supported by this browser.
@@ -900,22 +901,25 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
     if(forceNext){cached.idx=((cached.idx||0)+1)%cached.candidates.length;save();return cached.candidates[cached.idx].videoId}
     return cached.candidates[cached.idx||0].videoId;
   }
-  if(YouTubeSource._matchPending.has(key))return YouTubeSource._matchPending.get(key);
-  const pending=(async()=>{
-    if(!silent)busy("正在匹配歌曲音源…");
-    try{
-      const cands=await YouTubeSource.match(track,n=>{
-        if(!silent)busy("匹配音源重试中（"+n+"）…");
-      },{signal});
-      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
-      S.match[key]={candidates:cands.map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
-        idx:0,art:(S.match[key]||{}).art};
-      save();return cands[0].videoId;
-    }finally{if(!silent)busy(null)}
+  const existing=YouTubeSource._matchPending.get(key);
+  if(existing){
+    if(existing.signal&&existing.signal.aborted)YouTubeSource._matchPending.delete(key);
+    else return existing.promise||existing;
+  }
+  if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+  const entry={promise:null,signal};
+  entry.promise=(async()=>{
+    const cands=await YouTubeSource.match(track,n=>{
+      if(!silent)busy("匹配音源重试中（"+n+"）…");
+    },{signal});
+    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+    S.match[key]={candidates:cands.map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
+      idx:0,art:(S.match[key]||{}).art};
+    save();return cands[0].videoId;
   })();
-  YouTubeSource._matchPending.set(key,pending);
-  try{return await pending}
-  finally{if(YouTubeSource._matchPending.get(key)===pending)YouTubeSource._matchPending.delete(key)}
+  YouTubeSource._matchPending.set(key,entry);
+  try{return await entry.promise}
+  finally{if(YouTubeSource._matchPending.get(key)===entry)YouTubeSource._matchPending.delete(key)}
 }
 
 async function preloadNextTrack(){
