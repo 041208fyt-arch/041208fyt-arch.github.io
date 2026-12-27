@@ -13,6 +13,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="preconnect" href="https://api.invidious.io" crossorigin>
+<link rel="preconnect" href="https://my-music-resolver.theo-music-66fef5.workers.dev" crossorigin>
 <link rel="preconnect" href="https://yt.chocolatemoo53.com" crossorigin>
 <link rel="preconnect" href="https://api.allorigins.win" crossorigin>
 <style>
@@ -388,7 +389,32 @@ S.volume=Math.max(0,Math.min(100,Number.isFinite(Number(S.volume))?Number(S.volu
 Object.keys(S).filter(k=>k.endsWith("Settings")).forEach(k=>delete S[k]); /* drop removed-provider settings */
 S.musicFreePlugins=Array.isArray(S.musicFreePlugins)?S.musicFreePlugins.filter(p=>p&&p.platform&&p.url&&p.hash):[];
 if(!S.last||!Array.isArray(S.last.queue))S.last=null;
-function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
+let saveTimer=0,saveIdle=0;
+function writeStateNow(){
+  try{
+    const snapshot={...S,playlists:S.playlists.map(p=>
+      p&&p.lazySeed?{...p,tracks:[],tracksLoaded:false}:p)};
+    localStorage.setItem(LS,JSON.stringify(snapshot));
+  }catch(e){console.warn("My Music 本地状态保存失败",e)}
+}
+function flushSave(){
+  if(saveTimer){clearTimeout(saveTimer);saveTimer=0}
+  if(saveIdle&&window.cancelIdleCallback){cancelIdleCallback(saveIdle);saveIdle=0}
+  writeStateNow();
+}
+function save(){
+  if(saveTimer)clearTimeout(saveTimer);
+  if(saveIdle&&window.cancelIdleCallback){cancelIdleCallback(saveIdle);saveIdle=0}
+  saveTimer=setTimeout(()=>{
+    saveTimer=0;
+    if(window.requestIdleCallback)saveIdle=requestIdleCallback(()=>{
+      saveIdle=0;writeStateNow();
+    },{timeout:1000});
+    else writeStateNow();
+  },220);
+}
+window.addEventListener("pagehide",flushSave);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")flushSave()});
 const isFav=t=>S.favorites.some(f=>trackKey(f)===trackKey(t));
 function toggleFav(t){const k=trackKey(t);
   if(isFav(t)){S.favorites=S.favorites.filter(f=>trackKey(f)!==k);toast("已取消收藏")}
@@ -431,20 +457,42 @@ const Net={
   }
 };
 
-/* Cloudflare Worker resolver: server-side match+format, client chain
-   below stays as fallback. Key is obfuscation only (CORS+rate-limit
-   are the real fence), see music-worker README. */
+/* Cloudflare Worker resolver with a short circuit breaker.
+   On transport/5xx failures skip every Worker route briefly and let the
+   client fallback start, rather than waiting repeatedly on the same host. */
 const WORKER_BASE="https://my-music-resolver.theo-music-66fef5.workers.dev";
 const WORKER_KEY="NOzC8J4ak70c4jly2Dh1B9iAP3cMlO0d";
-async function workerGet(path,{signal=null,timeoutMs=6000}={}){
-  const c=new AbortController(),id=setTimeout(()=>c.abort(),timeoutMs),abort=()=>c.abort();
+let workerFailures=0,workerCircuitUntil=0;
+function noteWorkerFailure(error,timedOut){
+  const status=Number(error&&error.status)||0;
+  if(status===401||status===403){workerCircuitUntil=Date.now()+60000;return}
+  const transient=timedOut||!!(error&&error.transient)||error&&error.name==="TypeError"||
+    error&&error.name==="AbortError"||status===429||status>=500;
+  if(!transient)return;
+  workerFailures=Math.min(5,workerFailures+1);
+  workerCircuitUntil=Date.now()+Math.min(30000,8000*Math.pow(2,workerFailures-1));
+}
+async function workerGet(path,{signal=null,timeoutMs=4200}={}){
+  if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+  if(Date.now()<workerCircuitUntil){
+    const error=new Error("Cloudflare resolver temporarily unavailable");
+    error.code="WORKER_CIRCUIT_OPEN";throw error;
+  }
+  const c=new AbortController();let timedOut=false;
+  const id=setTimeout(()=>{timedOut=true;c.abort()},timeoutMs),abort=()=>c.abort();
   if(signal){if(signal.aborted)c.abort();else signal.addEventListener("abort",abort,{once:true})}
   try{
-    const res=await fetch(WORKER_BASE+path,{headers:{"X-Music-Key":WORKER_KEY},signal:c.signal});
-    if(!res.ok)throw new Error("worker "+res.status);
-    const data=await res.json();
+    const res=await fetch(WORKER_BASE+path,{headers:{"X-Music-Key":WORKER_KEY},signal:c.signal,cache:"no-store"});
+    if(!res.ok){const error=new Error("worker "+res.status);error.status=res.status;throw error}
+    let data;
+    try{data=await res.json()}catch(error){error.transient=true;throw error}
     if(!data||data.ok!==true)throw new Error((data&&data.error&&data.error.message)||"worker error");
+    workerFailures=0;workerCircuitUntil=0;
     return data;
+  }catch(error){
+    if(!(signal&&signal.aborted))noteWorkerFailure(error,timedOut);
+    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+    throw error;
   }finally{clearTimeout(id);if(signal)signal.removeEventListener("abort",abort)}
 }
 
@@ -457,7 +505,7 @@ const SpotifySource={
     const p=this.parseLink(input);
     if(!p)throw new Error("没认出 Spotify 链接，请粘贴歌单/专辑分享链接");
     try{
-      const d=await workerGet(`/playlist?id=${encodeURIComponent(p.id)}&type=${p.type}`);
+      const d=await workerGet(`/playlist?id=${encodeURIComponent(p.id)}&type=${p.type}`,{timeoutMs:12000});
       const tracks=(d.tracks||[]).filter(t=>t&&t.title).map(t=>({
         uri:t.uri||"",title:t.title,artist:t.artist||"",
         durationMs:t.durationMs||((t.duration||0)*1000),cover:t.cover||d.cover||""}));
@@ -601,19 +649,33 @@ const YouTubeSource={
         throw e;
       }
     };
-    /* Last-known-good instance first, alone, short cap: a healthy
-       instance answers in <1s and we skip spraying every instance;
-       a dead one costs at most 2.5s, then the parallel race runs. */
+    /* Hedge the last-known-good host; a failed preferred host launches
+       backups immediately, otherwise they start after 320 ms. */
     const stats=this.instanceStats();
     const best=initialBases[0];
-    if(best&&stats[best]&&stats[best].ok>0&&(stats[best].lat||9999)<2500){
-      try{return await attempt(best,Math.min(2500,timeout))}
-      catch(e){
-        if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
-        /* fall through to full race below */
-      }
+    const knownGood=!!(best&&stats[best]&&stats[best].ok>0&&(stats[best].lat||9999)<2500);
+    const requests=[];
+    if(knownGood){
+      const primary=attempt(best,timeout);
+      let backupStarted=false;
+      let backupTimer=0;
+      const backups=new Promise((resolve,reject)=>{
+        const run=()=>{
+          if(backupStarted)return;
+          backupStarted=true;clearTimeout(backupTimer);
+          if(raceSettled||signal&&signal.aborted){reject(new DOMException("Aborted","AbortError"));return}
+          const others=initialBases.filter(base=>base!==best);
+          if(!others.length){reject(new Error("没有其他音源实例"));return}
+          Promise.any(others.map(base=>attempt(base))).then(resolve,reject);
+        };
+        backupTimer=setTimeout(run,320);
+        primary.catch(run);
+        primary.then(()=>{if(!backupStarted)clearTimeout(backupTimer)},()=>{});
+      });
+      requests.push(primary,backups);
+    }else{
+      requests.push(...initialBases.map(base=>attempt(base)));
     }
-    const requests=initialBases.map(base=>attempt(base));
     if(discovery){
       requests.push(discovery.then(refreshed=>{
         if(raceSettled||signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
@@ -635,7 +697,7 @@ const YouTubeSource={
   },
   async searchInvidious(query,signal=null){
     try{
-      const d=await workerGet("/search?q="+encodeURIComponent(query),{signal});
+      const d=await workerGet("/search?q="+encodeURIComponent(query),{signal,timeoutMs:3200});
       const videos=(d.results||[]).filter(v=>v&&v.videoId).map(v=>({
         videoId:v.videoId,title:v.title||"",channel:v.channel||"",seconds:v.seconds||0}));
       if(videos.length)return videos.slice(0,20);
@@ -1163,8 +1225,6 @@ function startAudio(fmt,id,startAt=0,preEl=null){
   audioEl.preload="auto";
   if(audioEl.src!==fmt.url){audioEl.src=fmt.url;try{audioEl.load()}catch(e){}}
   armPlaybackWatchdog("audio",id);
-  const seqAtStart=playSeq;
-  setTimeout(()=>{if(seqAtStart===playSeq&&playMode==="audio")preloadNextTrack()},600);
   audioEl.play().catch(err=>{
     if(!isCurrentAudioEvent())return;
     if(err&&err.name==="NotAllowedError"){
@@ -1251,11 +1311,30 @@ function seedWorkerFormat(videoId,formats){
 async function workerResolve(track,signal){
   const dur=track.durationMs?Math.round(track.durationMs/1000):0;
   const d=await workerGet("/resolve?title="+encodeURIComponent(track.title||"")+
-    "&artist="+encodeURIComponent(track.artist||"")+(dur?"&duration="+dur:""),{signal});
+    "&artist="+encodeURIComponent(track.artist||"")+(dur?"&duration="+dur:""),{signal,timeoutMs:4000});
   if(!d.videoId)throw new Error("服务器没匹配到版本");
   return d;
 }
 
+function waitForMatch(entry,signal){
+  if(signal&&signal.aborted)return Promise.reject(new DOMException("Aborted","AbortError"));
+  entry.waiters++;
+  return new Promise((resolve,reject)=>{
+    let done=false;
+    const finish=()=>{
+      if(done)return false;
+      done=true;
+      if(signal)signal.removeEventListener("abort",onAbort);
+      entry.waiters=Math.max(0,entry.waiters-1);
+      if(!entry.settled&&entry.waiters===0)entry.controller.abort();
+      return true;
+    };
+    const onAbort=()=>{if(finish())reject(new DOMException("Aborted","AbortError"))};
+    if(signal)signal.addEventListener("abort",onAbort,{once:true});
+    entry.promise.then(value=>{if(finish())resolve(value)},error=>{if(finish())reject(error)});
+    if(signal&&signal.aborted)onAbort();
+  });
+}
 async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={}){
   const key=trackKey(track);
   if(track.videoId)return track.videoId;
@@ -1275,15 +1354,16 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
   }
   const existing=YouTubeSource._matchPending.get(key);
   if(existing){
-    if(existing.signal&&existing.signal.aborted)YouTubeSource._matchPending.delete(key);
-    else return existing.promise||existing;
+    if(existing.controller&&existing.controller.signal.aborted||existing.settled)
+      YouTubeSource._matchPending.delete(key);
+    else return waitForMatch(existing,signal);
   }
   if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
-  const entry={promise:null,signal};
+  const entry={promise:null,controller:new AbortController(),waiters:0,settled:false};
   entry.promise=(async()=>{
     try{
-      const d=await workerResolve(track,signal);
-      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      const d=await workerResolve(track,entry.controller.signal);
+      if(entry.controller.signal.aborted)throw new DOMException("Aborted","AbortError");
       let cands=(d.candidates||[]).filter(c=>c&&c.videoId)
         .map(c=>({videoId:c.videoId,title:c.title||"",channel:c.channel||""}));
       if(!cands.some(c=>c.videoId===d.videoId))
@@ -1294,18 +1374,20 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
       seedWorkerFormat(d.videoId,d.formats);
       save();return d.videoId;
     }catch(e){
-      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      if(entry.controller.signal.aborted)throw new DOMException("Aborted","AbortError");
       /* worker unavailable: existing client chain below */
     }
-    const cands=await YouTubeSource.match(track,null,{signal});
-    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+    const cands=await YouTubeSource.match(track,null,{signal:entry.controller.signal});
+    if(entry.controller.signal.aborted)throw new DOMException("Aborted","AbortError");
     S.match[key]={candidates:cands.map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
       idx:0,art:(S.match[key]||{}).art};
     save();return cands[0].videoId;
-  })();
+  })().finally(()=>{
+    entry.settled=true;
+    if(YouTubeSource._matchPending.get(key)===entry)YouTubeSource._matchPending.delete(key);
+  });
   YouTubeSource._matchPending.set(key,entry);
-  try{return await entry.promise}
-  finally{if(YouTubeSource._matchPending.get(key)===entry)YouTubeSource._matchPending.delete(key)}
+  return waitForMatch(entry,signal);
 }
 
 function updatePreloadIndicator(){
@@ -1330,7 +1412,7 @@ function updatePreloadIndicator(){
     el.classList.toggle("on",!!text);
   }
 }
-function planAheadIndices(count=3){
+function planAheadIndices(count=1){
   if(!queue.length||qIndex<0||S.repeat==="one")return[];
   const out=[],simPlayed=new Set(playedSet);
   let cur=qIndex;
@@ -1366,24 +1448,6 @@ function computeNextIndex(){
   const plan=planAheadIndices(1);
   return plan.length?plan[0]:-1;
 }
-/* Warm the connection + first bytes of the next track. googlevideo
-   usually allows CORS range reads; if it does not, this fails silently
-   and the <audio> element load below is the fallback. iOS Safari may
-   still throttle buffering of a non-playing element — the format URL
-   being cached is the part that reliably removes the slow stages. */
-async function warmAudioBytes(entry){
-  try{
-    const c=new AbortController();
-    const id=setTimeout(()=>c.abort(),8000);
-    const r=await fetch(entry.fmt.url,{headers:{Range:"bytes=0-524287"},signal:c.signal});
-    clearTimeout(id);
-    if(r.ok||r.status===206){
-      entry.warm=true;
-      try{await r.arrayBuffer()}catch(e){}
-    }
-  }catch(e){/* CORS/network: silent */}
-  updatePreloadIndicator();
-}
 async function resolveAhead(index,seq){
   const track=queue[index];
   if(!track)return;
@@ -1412,7 +1476,6 @@ async function resolveAhead(index,seq){
         const mark=()=>{rec.buffered=true;updatePreloadIndicator()};
         el.addEventListener("canplay",mark,{once:true});
         el.addEventListener("canplaythrough",mark,{once:true});
-        warmAudioBytes(rec);
       }
       upgradeCover(track);
     }catch(e){/* resolves normally when reached */}
@@ -1425,39 +1488,20 @@ async function resolveAhead(index,seq){
   updatePreloadIndicator();
   return entry.promise;
 }
-/* Resolve match+format for the next 3 tracks, concurrency 2, starting
-   the moment a track is tapped — not after it starts playing. */
+/* Resolve only the immediate next track, after the current track starts.
+   This keeps the active song's lookup and first audio bytes highest priority. */
 function preloadNextTrack(){
   if(!currentTrack||!queue.length||qIndex<0||S.repeat==="one"){
     plannedAhead=[];plannedNextIndex=-1;updatePreloadIndicator();return;
   }
   if($("#np-cover-wrap").classList.contains("mv"))return;
-  /* Keep an already-planned shuffle order stable; replan only when the
-     current track changed or the plan no longer starts after qIndex. */
+  /* Only keep one immediate next-track plan. */
   const planValid=plannedAhead.length&&plannedAhead[0]!==qIndex&&
     queue[plannedAhead[0]]&&trackKey(queue[plannedAhead[0]])!==trackKey(currentTrack);
-  if(!planValid)plannedAhead=planAheadIndices(3);
-  else if(plannedAhead.length<3){
-    /* refill to 3 ahead after advancing */
-    const last=plannedAhead[plannedAhead.length-1];
-    let cur=last;const sim=new Set([...playedSet,...plannedAhead]);
-    while(plannedAhead.length<3){
-      let next=-1;
-      if(S.shuffle){
-        const rest=queue.map((_,i)=>i).filter(i=>!sim.has(i));
-        if(rest.length)next=rest[Math.floor(Math.random()*rest.length)];
-        else if(S.repeat==="all"&&queue.length>1){const r2=queue.map((_,i)=>i).filter(i=>i!==cur);next=r2[Math.floor(Math.random()*r2.length)]}
-      }else{
-        if(cur+1<queue.length)next=cur+1;
-        else if(S.repeat==="all"&&queue.length>1)next=0;
-      }
-      if(next<0||next===cur||plannedAhead.includes(next))break;
-      plannedAhead.push(next);sim.add(next);cur=next;
-    }
-  }
+  if(!planValid)plannedAhead=planAheadIndices(1);
   plannedNextIndex=plannedAhead.length?plannedAhead[0]:-1;
   const seq=aheadSeq;
-  const targets=plannedAhead.slice();
+  const targets=plannedAhead.slice(0,1);
   updatePreloadIndicator();
   let cursor=0;
   const worker=async()=>{
@@ -1467,7 +1511,7 @@ function preloadNextTrack(){
       await resolveAhead(index,seq);
     }
   };
-  worker();worker();
+  worker();
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
@@ -1490,22 +1534,24 @@ async function playAt(index,{fromHistory=false}={}){
   const aheadHit=aheadCache.get(trackKey(currentTrack));
   const pre=(aheadHit&&aheadHit.expiresAt>Date.now()&&
     !$("#np-cover-wrap").classList.contains("mv"))?aheadHit:null;
-  /* Advance the plan: drop the track we just moved to, keep the rest
-     of the ahead-cache alive (that is the whole point of preloading). */
-  plannedAhead=plannedAhead.filter(i=>i!==index);
-  aheadCache.delete(trackKey(currentTrack));
+  /* A ready prefetched track is reusable. Otherwise cancel the old plan
+     completely: a manual jump must not keep prefetching the previous next song. */
+  if(pre){
+    plannedAhead=[];plannedNextIndex=-1;
+    aheadCache.delete(trackKey(currentTrack));
+  }else{
+    invalidatePreload();
+  }
   preloadState=null;
   if(pre){
     playSeq++;currentProviderId=pre.providerId||"youtube";currentVideoId=pre.videoId;
     delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
     setTrackLoading(true,"已预载，正在缓冲…");
     startAudio(pre.fmt,pre.videoId,0,nextAudioEl.src===pre.fmt.url?nextAudioEl:null);
-    preloadNextTrack();
     return;
   }
-  /* Not preloaded: start resolving the following tracks NOW, in
-     parallel with this track's own match, not after it plays. */
-  preloadNextTrack();
+  /* Keep the active track first in the network queue. The audio/iframe
+     "playing" event starts next-track prefetch after playback has begun. */
   if(String(currentTrack.providerId||"").startsWith("musicfree:")){
     currentProviderId="musicfree";
     currentVideoId=currentTrack.uri;
@@ -1723,6 +1769,8 @@ function syncLyric(cur){
 <script>
 /* ============ UI ============ */
 let curView="home",curPlaylistId=null,searchTracks=[],searchSeq=0,searchController=null;
+let playlistOpenSeq=0,playlistChunkState=null,playlistChunkObserver=null;
+const seedTrackPending=new Map();
 const FAV_ID="__fav",RECENT_ID="__recent";
 function getPlaylist(id){
   if(id===FAV_ID)return{id:FAV_ID,name:"喜欢的歌曲",cover:"",tracks:S.favorites,fav:true};
@@ -1762,17 +1810,28 @@ function ensureArtObserver(){
   },{rootMargin:"240px"});
   return artObserver;
 }
-function observeArt(root,tracks){
-  if(!root||!tracks)return;
+function observeArtRows(rows,tracks){
+  if(!rows||!tracks)return;
   ensureArtObserver();
-  root.querySelectorAll(".track,.q-row").forEach((row,i)=>{
-    const t=tracks[i];if(!t)return;
+  Array.from(rows).forEach((row,i)=>{
+    const raw=Number(row.dataset.i);
+    const t=Number.isInteger(raw)&&raw>=0?tracks[raw]:tracks[i];if(!t)return;
     if(!row.querySelector("[data-art-ph]"))return;
     row._artTrack=t;
-    row._artApply=art=>{const cur=row.querySelector("[data-art-ph]");
-      if(cur)cur.outerHTML=`<img src="${esc(art)}" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">`};
+    row._artApply=art=>{
+      const cur=row.querySelector("[data-art-ph]");
+      if(!cur)return;
+      const img=document.createElement("img");
+      img.src=art;img.alt="";img.loading="lazy";
+      img.onerror=()=>{img.style.visibility="hidden"};
+      cur.replaceWith(img);
+    };
     artObserver.observe(row);
   });
+}
+function observeArt(root,tracks){
+  if(!root||!tracks)return;
+  observeArtRows(root.querySelectorAll(".track,.q-row"),tracks);
 }
 function observePlaylistCards(all){
   ensureArtObserver();
@@ -1805,8 +1864,11 @@ function trackRow(t,i,ctx){
     <span class="dur">${t.durationMs?fmtDur(t.durationMs):""}</span>
     <button class="more" data-more="${ctx}:${i}">···</button></div>`;
 }
-function bindTrackRows(container,tracks,from){
-  container.querySelectorAll(".track").forEach(row=>{
+function bindTrackRows(container,tracks,from,onlyRows=null){
+  const rows=onlyRows?Array.from(onlyRows):Array.from(container.querySelectorAll(".track"));
+  rows.forEach(row=>{
+    if(row.dataset.bound==="1")return;
+    row.dataset.bound="1";
     row.onclick=e=>{
       if(e.target.closest("[data-more]"))return;
       startQueue(tracks,+row.dataset.i,from);
@@ -1816,9 +1878,8 @@ function bindTrackRows(container,tracks,from){
       ()=>openTrackMenu(tracks[+row.dataset.i],row.dataset.ctx,+row.dataset.i),550)},{passive:true});
     row.addEventListener("touchend",()=>clearTimeout(pressTimer));
     row.addEventListener("touchmove",()=>clearTimeout(pressTimer));
-  });
-  container.querySelectorAll("[data-more]").forEach(btn=>{
-    btn.onclick=e=>{e.stopPropagation();
+    const btn=row.querySelector("[data-more]");
+    if(btn)btn.onclick=e=>{e.stopPropagation();
       const[ctx,i]=btn.dataset.more.split(":");
       openTrackMenu(tracks[+i],ctx,+i)};
   });
@@ -1826,8 +1887,9 @@ function bindTrackRows(container,tracks,from){
 function playlistCard(p){
   const cover=p.fav?`<div class="nocover fav-cover"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 20.5S3.5 15.4 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 5.8-8.5 10.9-8.5 10.9z"/></svg></div>`
     :coverImg(p.cover?p:(p.tracks&&p.tracks[0])||p);
+  const count=p.lazySeed&&Number.isFinite(Number(p.trackCount))?Number(p.trackCount):p.tracks.length;
   return `<button class="pl-card" data-pl="${p.id}">${cover}
-    <div class="t">${esc(p.name)}</div><div class="s">${p.tracks.length} 首</div></button>`;
+    <div class="t">${esc(p.name)}</div><div class="s">${count} 首</div></button>`;
 }
 function renderPlaylists(){
   const fav=getPlaylist(FAV_ID);
@@ -1846,9 +1908,77 @@ function renderPlaylists(){
     bindTrackRows(rec,S.recent.slice(0,5),"最近播放");observeArt(rec,S.recent.slice(0,5));
   }else rec.innerHTML="";
 }
-function openPlaylist(id){
+const PLAYLIST_BATCH=80;
+function ensurePlaylistChunkObserver(){
+  if(!playlistChunkObserver&&"IntersectionObserver" in window){
+    playlistChunkObserver=new IntersectionObserver(entries=>{
+      for(const entry of entries){
+        if(!entry.isIntersecting)continue;
+        playlistChunkObserver.unobserve(entry.target);
+        const state=playlistChunkState;
+        if(state)requestAnimationFrame(()=>appendPlaylistChunk(state));
+      }
+    },{rootMargin:"600px 0px"});
+  }
+  return playlistChunkObserver;
+}
+function appendPlaylistChunk(state){
+  if(!state||playlistChunkState!==state||!state.container.isConnected)return;
+  const start=state.rendered,end=Math.min(state.tracks.length,start+PLAYLIST_BATCH);
+  if(start>=end)return;
+  if(playlistChunkObserver)playlistChunkObserver.disconnect();
+  const oldMore=state.container.querySelector("#pl-more");
+  if(oldMore)oldMore.remove();
+  state.container.insertAdjacentHTML("beforeend",state.tracks.slice(start,end).map((t,i)=>trackRow(t,start+i,"playlist")).join(""));
+  const rows=Array.from(state.container.querySelectorAll(".track")).slice(start,end);
+  bindTrackRows(state.container,state.tracks,state.name,rows);
+  observeArtRows(rows,state.tracks);
+  state.rendered=end;
+  if(end<state.tracks.length){
+    state.container.insertAdjacentHTML("beforeend",'<button id="pl-more" type="button" style="display:block;width:100%;padding:18px;border:0;background:transparent;color:var(--sub);font:inherit">继续向下滚动加载…</button>');
+    const more=state.container.querySelector("#pl-more");
+    const observer=ensurePlaylistChunkObserver();
+    if(observer)observer.observe(more);
+    else more.onclick=()=>appendPlaylistChunk(state);
+  }
+}
+async function ensureSeedTracks(p){
+  const expected=Number(p.trackCount)||0;
+  if(!p.lazySeed||!p.tracksUrl||Array.isArray(p.tracks)&&p.tracks.length>=expected)return;
+  const key=p.seedId||p.id;
+  if(seedTrackPending.has(key))return seedTrackPending.get(key);
+  const pending=(async()=>{
+    const response=await fetch(p.tracksUrl,{cache:"force-cache"});
+    if(!response.ok)throw new Error("歌单数据加载失败（HTTP "+response.status+"）");
+    const tracks=await response.json();
+    if(!Array.isArray(tracks)||(expected&&tracks.length<expected))throw new Error("歌单数据不完整，请重试");
+    p.tracks=tracks;p.tracksLoaded=true;return tracks;
+  })();
+  seedTrackPending.set(key,pending);
+  try{return await pending}finally{if(seedTrackPending.get(key)===pending)seedTrackPending.delete(key)}
+}
+async function openPlaylist(id){
   const p=getPlaylist(id);if(!p)return;
   curPlaylistId=id;
+  const seq=++playlistOpenSeq;
+  if(p.lazySeed&&(!Array.isArray(p.tracks)||p.tracks.length<(Number(p.trackCount)||0))){
+    $("#view-playlist").innerHTML=`
+      <div class="pl-head"><button class="back-btn" id="pl-back">‹</button><h1>${esc(p.name)}</h1>
+        <div class="sub">正在加载 ${Number(p.trackCount)||0} 首歌曲…</div></div>
+      <div class="empty"><div class="big">正在准备歌单</div><p>只下载当前打开的歌单，不会提前加载其他歌单。</p></div>`;
+    showView("playlist");
+    $("#pl-back").onclick=()=>showView(curView==="playlist"?"home":curView);
+    try{await ensureSeedTracks(p)}
+    catch(error){
+      if(seq===playlistOpenSeq&&curPlaylistId===id){
+        const body=$("#view-playlist .empty");
+        if(body)body.innerHTML='<div class="big">歌单加载失败</div><p>'+esc(error.message||"网络暂时不可用")+'</p><button class="chip" id="pl-load-retry">重新加载</button>';
+        const retry=$("#pl-load-retry");if(retry)retry.onclick=()=>openPlaylist(id);
+      }
+      return;
+    }
+    if(seq!==playlistOpenSeq||curPlaylistId!==id)return;
+  }
   const totalMs=p.tracks.reduce((a,t)=>a+(t.durationMs||0),0);
   const totalTxt=totalMs?` · 约 ${Math.round(totalMs/60000)} 分钟`:"";
   const grad=p.fav?"#450af5":"#3a3a3a";
@@ -1860,16 +1990,12 @@ function openPlaylist(id){
       <h1>${esc(p.name)}</h1>
       <div class="sub">${p.tracks.length} 首${totalTxt}${p.source==="spotify"&&p.tracks.length>=100?" · Spotify 公开页最多读到前100首":""}</div>
       <div class="pl-actions">
-        <button class="icon-btn ${S.shuffle?"on":""}" id="pl-shuffle" title="随机播放">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.6 7.7L5.4 2.5H2v2.4h2.5l4.6 4.6zM14.5 2.5l2.6 2.6 3.5-3.6v6h-6l3.5-3.5-2.7-2.7zM10.6 13.3l-1.5 1.6 1.5 1.6-5.2 5.2H2v-2.4h2.5zM14.5 21.5l2.6-2.6 3.5 3.6v-6h-6l3.5 3.5-2.7 2.7z"/></svg></button>
+        <button class="icon-btn ${S.shuffle?"on":""}" id="pl-shuffle" title="随机播放"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.6 7.7L5.4 2.5H2v2.4h2.5l4.6 4.6zM14.5 2.5l2.6 2.6 3.5-3.6v6h-6l3.5-3.5-2.7-2.7zM10.6 13.3l-1.5 1.6 1.5 1.6-5.2 5.2H2v-2.4h2.5zM14.5 21.5l2.6-2.6 3.5 3.6v-6h-6l3.5 3.5-2.7-2.7z"/></svg></button>
         ${!p.fav&&id!==RECENT_ID?`<button class="icon-btn" id="pl-menu"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>`:""}
         <button class="play-big" id="pl-play">${ICON.play}</button>
       </div>
     </div>
-    <div id="pl-tracks">${p.tracks.length
-      ?p.tracks.map((t,i)=>trackRow(t,i,"playlist")).join("")
-      :`<div class="empty"><div class="big">这里还是空的</div><p>${p.fav?"点歌曲旁边的爱心，就会收藏到这里。":""}</p></div>`}
-    </div>`;
+    <div id="pl-tracks">${p.tracks.length? "" : `<div class="empty"><div class="big">这里还是空的</div><p>${p.fav?"点歌曲旁边的爱心，就会收藏到这里。":""}</p></div>`}</div>`;
   showView("playlist");
   $("#pl-back").onclick=()=>showView(curView==="playlist"?"home":curView);
   $("#pl-play").onclick=()=>{
@@ -1881,17 +2007,19 @@ function openPlaylist(id){
     $("#pl-shuffle").classList.toggle("on",S.shuffle);
     toast(S.shuffle?"随机播放开（每首播一次不重复）":"随机播放关")};
   const menu=$("#pl-menu");
-  if(menu)menu.onclick=()=>openSheet(p.name,"",[
-    {label:"重新导入更新歌单",fn:()=>reimport(p)},
-    {label:"删除歌单",danger:true,fn:()=>{
-      S.playlists=S.playlists.filter(x=>x.id!==p.id);save();renderPlaylists();
-      showView("home");toast("歌单已删除")}}]);
-  bindTrackRows($("#pl-tracks"),p.tracks,p.name);
-  observeArt($("#pl-tracks"),p.tracks);
+  if(menu)menu.onclick=()=>openSheet(p.name,"",
+    (p.source==="spotify"?[{label:"重新导入更新歌单",fn:()=>reimport(p)}]:[]).concat([
+      {label:"删除歌单",danger:true,fn:()=>{
+        S.playlists=S.playlists.filter(x=>x.id!==p.id);save();renderPlaylists();showView("home");toast("歌单已删除")}}]));
+  if(p.tracks.length){
+    if(playlistChunkObserver)playlistChunkObserver.disconnect();
+    playlistChunkState={id,tracks:p.tracks,name:p.name,container:$("#pl-tracks"),rendered:0};
+    appendPlaylistChunk(playlistChunkState);
+  }
   if(!p.fav&&!p.cover&&p.tracks.length)queueArt(p.tracks[0],art=>{
     p.cover=art;save();
     const ph=$("#view-playlist .pl-head [data-art-ph]");
-    if(ph)ph.outerHTML=`<img class="cover" src="${esc(art)}" alt="" onerror="this.style.visibility=\'hidden\'">`;
+    if(ph)ph.outerHTML='<img class="cover" src="'+esc(art)+'" alt="" onerror="this.style.visibility=\'hidden\'">';
     renderPlaylists();
   });
 }
@@ -1908,7 +2036,12 @@ async function reimport(p){
   finally{busy(null)}
 }
 function showView(name){
-  if(name!=="playlist")curView=name;
+  if(name!=="playlist"){
+    curView=name;
+    playlistOpenSeq++;
+    if(playlistChunkObserver)playlistChunkObserver.disconnect();
+    playlistChunkState=null;
+  }
   $$(".view").forEach(v=>v.classList.toggle("on",v.id==="view-"+name));
   $$(".tab").forEach(t=>t.classList.toggle("on",t.dataset.tab===(name==="playlist"?curView:name)));
   window.scrollTo(0,0);
@@ -2284,17 +2417,32 @@ function init(){
     else if(cached&&cached.candidates.length)currentVideoId=cached.candidates[cached.idx||0].videoId;
     loadLyrics(currentTrack);
   }
-  /* Spotify full sync seed (pulled via connected account, no 100 cap) */
-  fetch("my-playlists.json?v=4").then(r=>r.ok?r.json():[]).then(list=>{
-    if(!Array.isArray(list)||!list.length)return;
+  /* Small playlist index only. Full track JSON is fetched when a playlist opens. */
+  fetch("playlist-data/index.json?v=1",{cache:"force-cache"}).then(r=>r.ok?r.json():[]).then(index=>{
+    if(!Array.isArray(index)||!index.length)return;
     let changed=false;
-    for(const sp of list){
-      const tracks=(sp.tracks||[]).map(t=>({title:t.title,artist:t.artist,durationMs:(t.duration||0)*1000,cover:t.cover||""}));
-      const exist=S.playlists.find(x=>x.name===sp.name);
-      if(exist){if(exist.tracks.length!==tracks.length||exist.tracks.some((t,i)=>tracks[i]&&tracks[i].cover&&!t.cover)){exist.tracks=tracks;exist.synced=true;changed=true}}
-      else{S.playlists.push({id:"sync-"+sp.name,name:sp.name,cover:(tracks[0]&&tracks[0].cover)||"",tracks,synced:true});changed=true}
+    for(const sp of index){
+      const byId=S.playlists.find(x=>x.seedId===sp.id||x.id===sp.id);
+      const legacy=S.playlists.find(x=>!x.seedId&&x.name===sp.name&&(x.synced||String(x.id||"").startsWith("sync-")));
+      const exist=byId||legacy;
+      if(exist){
+        if(!exist.seedId){
+          exist.seedId=sp.id;
+          if(!Array.isArray(exist.tracks))exist.tracks=[];
+          if(!exist.tracks.length)exist.lazySeed=true;else exist.lazySeed=false;
+          exist.source=exist.source||"seed";changed=true;
+        }
+        if(exist.tracksUrl!==sp.file||exist.trackCount!==sp.count){
+          exist.tracksUrl=sp.file;exist.trackCount=sp.count;changed=true;
+        }
+        if(!exist.cover&&sp.cover){exist.cover=sp.cover;changed=true}
+      }else{
+        S.playlists.push({id:sp.id,seedId:sp.id,name:sp.name,cover:sp.cover||"",
+          trackCount:sp.count,tracksUrl:sp.file,tracks:[],lazySeed:true,source:"seed",synced:true});
+        changed=true;
+      }
     }
-    if(changed){save();renderPlaylists();toast("Spotify 歌单已同步")}
+    if(changed){save();renderPlaylists()}
   }).catch(()=>{});
   if("serviceWorker" in navigator&&location.protocol.startsWith("http"))
     navigator.serviceWorker.register("sw.js").catch(()=>{});
