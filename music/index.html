@@ -1514,15 +1514,16 @@ function updatePreloadIndicator(){
           ready=true;
           text="● 下一首切歌就绪（缓冲"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+(lastSwitchDiagText?" · "+lastSwitchDiagText:"")+")";
         }else if(entry.prebufferLimited){
-          const reason=entry.primeError||entry.mediaError||entry.limitedReason||"未达到2秒目标";
+          const reason=entry.primeError||entry.unlockError||entry.mediaError||entry.limitedReason||"未达到2秒目标";
           text="○ 下一首未完成预缓冲（"+secs.toFixed(1)+"s · "+state+" · "+reason+")";
         }else{
           text="○ 下一首预缓冲中（"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+")";
         }
         details=[summary,state,"缓冲"+secs.toFixed(2)+"s","networkState="+(entry.networkState||0),
           "readyState="+(entry.readyState||0),"prime="+(entry.primeReason||"pending"),
-          "primeError="+(entry.primeError||"none"),"mediaError="+(entry.mediaError||"none"),
-          "limitedReason="+(entry.limitedReason||"none"),"lastSwitch="+(lastSwitchDiagText||"none")].filter(Boolean).join("；");
+          "primeError="+(entry.primeError||"none"),"unlockError="+(entry.unlockError||"none"),
+          "mediaError="+(entry.mediaError||"none"),"limitedReason="+(entry.limitedReason||"none"),
+          "lastSwitch="+(lastSwitchDiagText||"none")].filter(Boolean).join("；");
       }else if(diag&&diag.error){
         text=(diag.errorPhase==="match"?"○ 下一首匹配失败：":"○ 下一首音源解析失败：")+diag.error;
         details=diag.errorPhase+"；"+diag.error;
@@ -1603,6 +1604,7 @@ function updateAheadBuffer(rec,el){
   rec.bufferedSeconds=bufferedSecondsFromStart(el);
   rec.readyState=Number(el.readyState)||0;
   rec.networkState=Number(el.networkState)||0;
+  rec.unlockError=String(el.dataset&&el.dataset.unlockError||"");
   rec.buffered=rec.readyState>=3&&rec.bufferedSeconds>=NEXT_BUFFER_TARGET_SECONDS;
   rec.bufferCheckedAt=Date.now();
   if(rec.buffered){
@@ -1837,6 +1839,10 @@ async function playAt(index,{fromHistory=false}={}){
   /* A ready prefetched track is reusable. Otherwise cancel the old plan
      completely: a manual jump must not keep prefetching the previous next song. */
   if(pre){
+    /* Stop the muted warm-up before this element changes roles and becomes
+       the active player; otherwise its timer could inspect the wrong track. */
+    if(pre.primeCancel)pre.primeCancel("invalidated");
+    if(pre.bufferWatchCleanup)pre.bufferWatchCleanup();
     plannedAhead=[];plannedNextIndex=-1;
     aheadCache.delete(trackKey(currentTrack));
   }else{
