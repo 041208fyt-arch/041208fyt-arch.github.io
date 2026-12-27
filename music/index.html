@@ -2521,7 +2521,7 @@ async function loadLyrics(track){
       if(!Array.isArray(d.lines)||!d.lines.length)throw new Error("同步歌词为空");
       $("#lyrics-body").innerHTML=d.lines.map((l,i)=>
         '<div class="lyric-line future" data-t="'+Number(l.t)+'" data-i="'+i+'">'+esc(l.text)+'</div>').join("");
-      $("#lyrics-body .lyric-line").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
+      $$("#lyrics-body .lyric-line").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
     }else{
       $("#lyrics-body").innerHTML='<div class="lyric-plain">'+esc(d.text)+'</div>';
     }
@@ -2540,7 +2540,7 @@ function syncLyric(cur,force=false){
   }
   if(idx===lyricIdx&&!force)return;
   lyricIdx=idx;
-  const lines=$("#lyrics-body .lyric-line");
+  const lines=$$("#lyrics-body .lyric-line");
   lines.forEach((el,i)=>{
     const state=i===idx?"cur":i<idx?"past":"future";
     el.classList.remove("cur","past","future");el.classList.add(state);
