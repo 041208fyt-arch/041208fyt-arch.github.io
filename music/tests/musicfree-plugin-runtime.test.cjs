@@ -195,7 +195,7 @@ test("playback URL authorization rejects insecure/private URLs and remembers con
     true
   );
   assert.equal(harness.hostPrompts.length, 1);
-  assert.match(harness.hostPrompts[0], /cdn\\.example\\.net/);
+  assert.ok(harness.hostPrompts[0].includes("cdn.example.net"));
   assert.throws(
     () => harness.runtime.authorizePlaybackUrl("mock", "http://cdn.example.net/audio.mp3"),
     /不是 HTTPS/
