@@ -1038,6 +1038,7 @@ let ytPlayer=null,ytReady=false,playerState=-1;
 let playMode=null,playSeq=0,qualityLabel="",trackLoading=false,currentProviderId="youtube"; /* playMode: "audio" | "yt" */
 let audioEl=document.getElementById("audio-el");
 let nextAudioEl=document.getElementById("audio-next");
+let activeAudioBlobUrl="";
 function setQuality(label,hq){qualityLabel=label;const el=$("#np-quality");el.textContent=label;el.classList.toggle("hq",!!hq)}
 let loadingSince=0,loadingMsg="",loadingTimer=null;
 function setTrackLoading(loading,message="正在加载音源…"){
@@ -1250,7 +1251,7 @@ function bindAudioEvents(el){
         console.info("[My Music] 切歌诊断",{
           matchMs:diag.matchMs,formatMs:diag.formatMs,
           firstDataMs:diag.events&&(diag.events.loadeddata??diag.events.progress??diag.events.loadstart),
-          cutoverMs:diag.cutoverMs,bufferedSeconds:diag.bufferedSeconds,
+          cutoverMs:diag.cutoverMs,blobBytes:diag.blobBytes||0,blobMs:diag.blobMs||null,
           primeError:diag.primeError||""
         });
         currentSwitchDiag=null;
@@ -1283,8 +1284,11 @@ function bindAudioEvents(el){
 bindAudioEvents(audioEl);bindAudioEvents(nextAudioEl);
 function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=null){
   if(preEl&&preEl!==audioEl){
-    const old=audioEl;audioEl=preEl;nextAudioEl=old;
+    const old=audioEl;
+    const oldWasActiveBlob=!!(activeAudioBlobUrl&&(old.src===activeAudioBlobUrl||old.currentSrc===activeAudioBlobUrl));
+    audioEl=preEl;nextAudioEl=old;
     try{old.pause();old.removeAttribute("src");old.load()}catch(e){}
+    if(oldWasActiveBlob){try{URL.revokeObjectURL(activeAudioBlobUrl)}catch(e){}activeAudioBlobUrl=""}
     bindAudioEvents(audioEl);
   }
   playMode="audio";currentVideoId=id;
@@ -1301,12 +1305,18 @@ function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=nu
   const codec=(fmt.codec||"Audio").toUpperCase();
   const container=(fmt.container||"").toUpperCase();
   setQuality(kbps?"音质 "+codec+" · "+kbps+"kbps"+(container?" · "+container:""):"音频流 "+codec,false);
-  setTrackLoading(true,preEl&&preBuffered?"切歌缓冲已就绪，正在启动…":"音频缓冲中…");
+  setTrackLoading(true,preBuffered?"切歌数据已就绪，正在启动…":"音频缓冲中…");
   if(startAt>0)audioEl.addEventListener("loadedmetadata",()=>{
     if(isCurrentAudioEvent())try{audioEl.currentTime=startAt}catch(e){}
   },{once:true});
   audioEl.preload="auto";
-  fmt={...fmt,url:streamUrl(fmt.url)};if(audioEl.src!==fmt.url){audioEl.src=fmt.url;try{audioEl.load()}catch(e){}}
+  const previousBlobUrl=activeAudioBlobUrl;
+  fmt={...fmt,url:streamUrl(fmt.url)};
+  if(audioEl.src!==fmt.url){audioEl.src=fmt.url;try{audioEl.load()}catch(e){}}
+  if(previousBlobUrl&&previousBlobUrl!==fmt.url){
+    try{URL.revokeObjectURL(previousBlobUrl)}catch(e){}
+  }
+  activeAudioBlobUrl=String(fmt.url).startsWith("blob:")?fmt.url:"";
   armPlaybackWatchdog("audio",id);
   audioEl.play().catch(err=>{
     if(!isCurrentAudioEvent())return;
@@ -1510,17 +1520,26 @@ function updatePreloadIndicator(){
       if(entry&&entry.expiresAt>Date.now()){
         const secs=Number(entry.bufferedSeconds)||0;
         const state="RS"+(entry.readyState||0)+"/NS"+(entry.networkState||0);
-        if(entry.buffered){
+        const blobMB=entry.blobBytes?(entry.blobBytes/1048576).toFixed(1):"";
+        if(entry.blobUrl&&entry.blobStatus==="ready"){
           ready=true;
-          text="● 下一首切歌就绪（缓冲"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+(lastSwitchDiagText?" · "+lastSwitchDiagText:"")+")";
+          text="● 下一首完整音频已下载（"+blobMB+" MB"+(entry.blobMs!=null?" · "+preloadSeconds(entry.blobMs):"")+"）";
+        }else if(entry.buffered){
+          ready=true;
+          text="● 下一首切歌就绪（真实缓冲"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+")";
+        }else if(entry.blobStatus==="downloading"){
+          text="○ 音源已解析，正在下载整首音频…";
+        }else if(entry.blobStatus==="failed"){
+          text="○ 音源已解析，预缓冲未成功（"+(entry.blobError||"备用下载失败")+"）";
         }else if(entry.prebufferLimited){
-          const reason=entry.primeError||entry.unlockError||entry.mediaError||entry.limitedReason||"未达到2秒目标";
-          text="○ 下一首已备好音源";
+          text="○ 音源已解析，但浏览器没有完成预缓冲";
         }else{
           text="○ 下一首预缓冲中（"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+")";
         }
-        details=[summary,state,"缓冲"+secs.toFixed(2)+"s","networkState="+(entry.networkState||0),
-          "readyState="+(entry.readyState||0),"prime="+(entry.primeReason||"pending"),
+        details=[summary,state,"真实缓冲"+secs.toFixed(2)+"s","networkState="+(entry.networkState||0),
+          "readyState="+(entry.readyState||0),"blobStatus="+(entry.blobStatus||"not-started"),
+          "blobBytes="+(entry.blobBytes||0),"blobMs="+(entry.blobMs==null?"n/a":entry.blobMs),
+          "blobError="+(entry.blobError||"none"),"prime="+(entry.primeReason||"pending"),
           "primeError="+(entry.primeError||"none"),"unlockError="+(entry.unlockError||"none"),
           "mediaError="+(entry.mediaError||"none"),"limitedReason="+(entry.limitedReason||"none"),
           "lastSwitch="+(lastSwitchDiagText||"none")].filter(Boolean).join("；");
@@ -1540,8 +1559,7 @@ function updatePreloadIndicator(){
     el.classList.toggle("ready",ready);
     el.classList.toggle("on",!!text);
   }
-}
-function planAheadIndices(count=1){
+}function planAheadIndices(count=1){
   if(!queue.length||qIndex<0||S.repeat==="one")return[];
   const out=[],simPlayed=new Set(playedSet);
   let cur=qIndex;
@@ -1571,6 +1589,12 @@ function invalidatePreload(){
   for(const rec of aheadCache.values()){
     if(rec.primeCancel)rec.primeCancel("invalidated");
     if(rec.bufferWatchCleanup)rec.bufferWatchCleanup();
+    if(rec.blobTimer){clearTimeout(rec.blobTimer);rec.blobTimer=null}
+    if(rec.blobController){try{rec.blobController.abort()}catch(e){}rec.blobController=null}
+    if(rec.blobUrl&&rec.blobUrl!==activeAudioBlobUrl){
+      try{URL.revokeObjectURL(rec.blobUrl)}catch(e){}
+      rec.blobUrl="";
+    }
   }
   aheadCache.clear();preloadDiagnostics.clear();plannedAhead=[];
   if(preloadController){preloadController.abort();preloadController=null}
@@ -1610,6 +1634,14 @@ function updateAheadBuffer(rec,el){
   if(rec.buffered){
     rec.prebufferLimited=false;
     rec.limitedReason="";
+    /* Native media buffering is sufficient; stop a competing full-file
+       download so it cannot steal bandwidth from the current track. */
+    if(rec.blobController){
+      try{rec.blobController.abort()}catch(e){}
+      rec.blobController=null;
+      if(rec.blobStatus==="downloading")rec.blobStatus="cancelled-native-ready";
+    }
+    if(rec.blobTimer){clearTimeout(rec.blobTimer);rec.blobTimer=null}
     if(!rec.primeCancel&&rec.bufferWatchCleanup)rec.bufferWatchCleanup();
   }
   updatePreloadIndicator();
@@ -1770,16 +1802,82 @@ async function resolveAhead(index,seq){
         if(el.src!==fmt.url){el.src=fmt.url;try{el.load()}catch(e){}}
         updateAheadBuffer(rec,el);
         if(!rec.buffered)primeNextAudio(rec,el,seq);
-        /* iOS blocks 2nd-element prebuffer: download next track as blob via Worker */
-        setTimeout(async()=>{try{
-          if(rec.blobUrl||seq!==aheadSeq)return;
-          const r=await fetch(WORKER_BASE+"/stream?u="+encodeURIComponent(fmt.url)+"&k="+WORKER_KEY);
-          if(!r.ok)return;const b=await r.blob();
-          if(b.size<100000||seq!==aheadSeq)return;
-          if(window.__mmBlob)URL.revokeObjectURL(window.__mmBlob);
-          rec.blobUrl=URL.createObjectURL(b);window.__mmBlob=rec.blobUrl;
-          rec.buffered=true;rec.bufferedSeconds=999;updatePreloadIndicator();
-        }catch(e){}},8000);
+        /* Safari may decline to buffer a hidden second media element. If it
+           still has not reached the real 2 s target after a short grace period,
+           fetch the complete file through the Worker and keep it as a Blob. */
+        rec.blobStatus="scheduled";
+        rec.blobTimer=setTimeout(async()=>{
+          rec.blobTimer=null;
+          if(rec.blobUrl||seq!==aheadSeq||aheadCache.get(key)!==rec)return;
+          if(updateAheadBuffer(rec,el))return;
+          const aborter=new AbortController();
+          rec.blobController=aborter;
+          rec.blobStatus="downloading";
+          rec.blobError="";
+          rec.blobStartedAt=Date.now();
+          updatePreloadIndicator();
+          let timedOut=false;
+          const timeout=setTimeout(()=>{timedOut=true;aborter.abort()},30000);
+          try{
+            const r=await fetch(WORKER_BASE+"/stream?u="+encodeURIComponent(fmt.url)+"&k="+WORKER_KEY,{
+              method:"GET",cache:"no-store",signal:aborter.signal
+            });
+            if(!r.ok){
+              rec.blobStatus="failed";
+              rec.blobError="Worker HTTP "+r.status;
+              return;
+            }
+            const advertised=Number(r.headers.get("content-length"))||0;
+            const maxBlobBytes=30*1024*1024;
+            if(advertised>maxBlobBytes){
+              rec.blobStatus="failed";
+              rec.blobError="音频文件过大（超过30 MB）";
+              return;
+            }
+            const blob=await r.blob();
+            if(seq!==aheadSeq||aheadCache.get(key)!==rec)return;
+            if(blob.size<100000){
+              rec.blobStatus="failed";
+              rec.blobError="下载内容过小，可能不是完整音频";
+              return;
+            }
+            if(blob.size>maxBlobBytes){
+              rec.blobStatus="failed";
+              rec.blobError="音频文件过大（超过30 MB）";
+              return;
+            }
+            const contentRange=r.headers.get("content-range")||"";
+            const slash=contentRange.lastIndexOf("/");
+            const total=slash>=0?Number(contentRange.slice(slash+1))||0:0;
+            if(r.status===206&&total>0&&blob.size<total){
+              rec.blobStatus="failed";
+              rec.blobError="服务器只返回了部分音频数据";
+              return;
+            }
+            rec.blobUrl=URL.createObjectURL(blob);
+            rec.blobBytes=blob.size;
+            rec.blobMs=Date.now()-rec.blobStartedAt;
+            rec.blobStatus="ready";
+            rec.blobReadyAt=Date.now();
+            console.info("[My Music] 下一首完整音频下载完成",{
+              bytes:rec.blobBytes,downloadMs:rec.blobMs,videoId:rec.videoId
+            });
+          }catch(error){
+            if(seq===aheadSeq&&aheadCache.get(key)===rec){
+              if(aborter.signal.aborted&&rec.buffered){
+                rec.blobStatus="cancelled-native-ready";
+              }else{
+                rec.blobStatus="failed";
+                rec.blobError=timedOut?"下载超时（30秒）":
+                  ((error&&error.name?error.name+": ":"")+String(error&&error.message||error||"未知错误").slice(0,100));
+              }
+            }
+          }finally{
+            clearTimeout(timeout);
+            if(rec.blobController===aborter)rec.blobController=null;
+            updatePreloadIndicator();
+          }
+        },4000);
       }
       upgradeCover(track);
     }catch(e){
@@ -1853,6 +1951,11 @@ async function playAt(index,{fromHistory=false}={}){
        the active player; otherwise its timer could inspect the wrong track. */
     if(pre.primeCancel)pre.primeCancel("invalidated");
     if(pre.bufferWatchCleanup)pre.bufferWatchCleanup();
+    if(pre.blobTimer){clearTimeout(pre.blobTimer);pre.blobTimer=null}
+    if(pre.blobController&&!pre.blobUrl){
+      try{pre.blobController.abort()}catch(e){}
+      pre.blobController=null;
+    }
     plannedAhead=[];plannedNextIndex=-1;
     aheadCache.delete(trackKey(currentTrack));
   }else{
@@ -1860,7 +1963,11 @@ async function playAt(index,{fromHistory=false}={}){
   }
   preloadState=null;
   if(pre){
-    if(pre.diag)pre.diag.cutoverStartedAt=cutoverClickAt;
+    if(pre.diag){
+      pre.diag.cutoverStartedAt=cutoverClickAt;
+      pre.diag.blobBytes=pre.blobBytes||0;
+      pre.diag.blobMs=pre.blobMs==null?null:pre.blobMs;
+    }
     playSeq++;currentProviderId=pre.providerId||"youtube";currentVideoId=pre.videoId;
     delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
     startAudio(pre.blobUrl?{...pre.fmt,url:pre.blobUrl}:pre.fmt,pre.videoId,0,pre.blobUrl?null:(nextAudioEl.src===pre.fmt.url?nextAudioEl:null),preBuffered||!!pre.blobUrl,pre.diag||null);
