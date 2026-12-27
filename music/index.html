@@ -264,7 +264,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
   <!-- LIBRARY -->
   <section class="view" id="view-library">
     <h1 class="logo">音乐库</h1>
-    <button class="btn btn-dark" id="open-plugins" style="margin:4px 0 14px">插件音源</button> <button class="btn btn-dark" id="smooth-toggle" style="margin:4px 0 14px">流畅优先：关</button>
+    <button class="btn btn-dark" id="open-plugins" style="margin:4px 0 14px">插件音源</button> <button class="btn btn-dark" id="smooth-toggle" style="margin:4px 0 14px">流畅优先：关</button> <button class="btn btn-dark" id="source-priority" style="margin:4px 0 14px">音源优先：YouTube</button>
     <div id="lib-playlists"></div>
   </section>
   <!-- PLUGINS -->
@@ -1994,6 +1994,23 @@ async function playAt(index,{fromHistory=false}={}){
     }
     return;
   }
+  const pc=(S.match[trackKey(currentTrack)]||{}).pluginChoice;
+  const playPluginChoice=async()=>{
+    const fmt=await resolveMusicFreeMedia(pc,matchController.signal);
+    if(seq!==matchSeq||matchController.signal.aborted)return true;
+    currentProviderId=pc.providerId;currentVideoId=pc.uri||pc.id;
+    startAudio(fmt,currentVideoId,0);return true;
+  };
+  if(pc&&localStorage.getItem("mm-src-pri")==="plugin"){
+    try{await playPluginChoice()}catch(e){
+      if(seq!==matchSeq||matchController.signal.aborted)return;
+      toast("网易云版本失败，改用 YouTube");
+      try{const vid=await resolveTrack(currentTrack,{signal:matchController.signal});
+        if(seq===matchSeq&&!matchController.signal.aborted)playVideoId(vid);
+      }catch(e2){setTrackLoading(false);setTimeout(()=>nextTrack(true),700)}
+    }finally{if(activeMatchController===matchController)activeMatchController=null}
+    return;
+  }
   currentProviderId="youtube";
   try{
     const vid=await resolveTrack(currentTrack,{signal:matchController.signal});
@@ -2001,6 +2018,7 @@ async function playAt(index,{fromHistory=false}={}){
     playVideoId(vid);
   }catch(e){
     if(seq!==matchSeq||matchController.signal.aborted)return;
+    if(pc){try{await playPluginChoice();return}catch(e2){}}
     setTrackLoading(false);toast("歌曲音源匹配失败，自动跳过");
     setTimeout(()=>nextTrack(true),700);
   }finally{
@@ -2054,15 +2072,47 @@ function togglePlay(){
 async function changeVersion(){
   if(!currentTrack)return;
   const key=trackKey(currentTrack);
-  if(currentTrack.videoId){toast("搜索结果没有备选版本");return}
-  busy("换一个版本…");
+  busy("加载可选版本…");
   try{
-    if(!S.match[key])await resolveTrack(currentTrack);
-    const vid=await resolveTrack(currentTrack,{forceNext:true});
-    const c=S.match[key].candidates[S.match[key].idx];
-    playVideoId(vid);
-    toast("已换版本："+(c.channel||c.title).slice(0,30));
-  }catch(e){toast("换版本失败，稍后再试")}
+    if(!S.match[key]||!S.match[key].candidates||S.match[key].candidates.length<2){
+      try{const d=await workerResolve(currentTrack);
+        if(d.candidates&&d.candidates.length){
+          const prev=S.match[key]||{};
+          S.match[key]={candidates:d.candidates.filter(c=>c&&c.videoId).map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
+            idx:prev.idx||0,art:prev.art,pluginChoice:prev.pluginChoice};save();
+        }}catch(e){}
+    }
+    let pluginItems=[];
+    const recs=(S.musicFreePlugins||[]).filter(r=>r.enabled!==false);
+    for(const rec of recs){
+      try{
+        const result=await MusicFreePluginRuntime.call(rec.platform,"search",
+          [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:12000});
+        const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
+        pluginItems=pluginItems.concat(items.slice(0,5).map(it=>mapMusicFreeItem(it,rec)).filter(Boolean));
+      }catch(e){}
+    }
+    const cands=(S.match[key]&&S.match[key].candidates)||[];
+    const curIdx=(S.match[key]&&S.match[key].idx)||0;
+    const items=[];
+    cands.forEach((c,i)=>{
+      items.push({label:(i===curIdx?"● ":"○ ")+"YouTube · "+(c.channel||"未知频道")+" — "+String(c.title||"").slice(0,40),
+        fn:()=>{S.match[key].idx=i;delete S.match[key].pluginChoice;save();
+          playVideoId(c.videoId);toast("已选 YouTube 版本")}});
+    });
+    pluginItems.forEach(m=>{
+      items.push({label:"○ 网易云 · "+m.artist+" — "+String(m.title||"").slice(0,40),
+        fn:async()=>{S.match[key]=S.match[key]||{candidates:[],idx:0};
+          S.match[key].pluginChoice=m;save();busy("网易云版本加载中…");
+          try{const fmt=await resolveMusicFreeMedia(m);
+            currentProviderId=m.providerId;currentVideoId=m.uri||m.id;
+            startAudio(fmt,currentVideoId,0);toast("已选网易云版本");
+          }catch(e){toast("网易云版本播放失败："+(e.message||""))}
+          finally{busy(null)}}});
+    });
+    if(!items.length){toast("没有可选版本");return}
+    openSheet("选择版本",currentTrack.title+" · "+(currentTrack.artist||""),items);
+  }catch(e){toast("加载版本失败，稍后再试")}
   finally{busy(null)}
 }
 /* Album art priority: iTunes -> Deezer -> Spotify cover -> YT thumb.
@@ -2715,7 +2765,7 @@ function init(){
   $("#quick-chips").innerHTML=chipHtml;$("#search-chips").innerHTML=chipHtml;
   $$("[data-chip]").forEach(el=>el.onclick=()=>doSearch(el.dataset.chip));
   $$(".tab").forEach(t=>t.onclick=()=>showView(t.dataset.tab));
-  (()=>{const b=$("#smooth-toggle");if(b){const sync=()=>b.textContent="流畅优先："+(localStorage.getItem("mm-smooth")==="1"?"开（128kbps）":"关（最高音质）");sync();b.onclick=()=>{localStorage.setItem("mm-smooth",localStorage.getItem("mm-smooth")==="1"?"0":"1");sync();toast("下一首开始生效")}}})();$("#open-plugins").onclick=()=>showView("plugins");
+  (()=>{const b=$("#smooth-toggle");if(b){const sync=()=>b.textContent="流畅优先："+(localStorage.getItem("mm-smooth")==="1"?"开（128kbps）":"关（最高音质）");sync();b.onclick=()=>{localStorage.setItem("mm-smooth",localStorage.getItem("mm-smooth")==="1"?"0":"1");sync();toast("下一首开始生效")}}})();(()=>{const b=$("#source-priority");if(b){const sync=()=>b.textContent="音源优先："+(localStorage.getItem("mm-src-pri")==="plugin"?"网易云插件":"YouTube");sync();b.onclick=()=>{localStorage.setItem("mm-src-pri",localStorage.getItem("mm-src-pri")==="plugin"?"yt":"plugin");sync();toast("下一首开始生效")};}})();$("#open-plugins").onclick=()=>showView("plugins");
   $("#plugins-back").onclick=()=>showView("library");
   $("#import-btn").onclick=doImport;
   $("#import-url").addEventListener("keydown",e=>{if(e.key==="Enter")doImport()});
