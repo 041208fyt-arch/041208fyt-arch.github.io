@@ -2558,6 +2558,7 @@ function init(){
     loadLyrics(currentTrack);
   }
   /* Small playlist index only. Full track JSON is fetched when a playlist opens. */
+  fetch("match-cache.json?v=1").then(r=>r.ok?r.json():{}).then(mc=>{let ch=false;for(const k in mc){const[title,artist]=k.split("|");const key=trackKey({title,artist});if(!S.match[key]||!S.match[key].candidates||!S.match[key].candidates.length){S.match[key]={candidates:[{videoId:mc[k],title,channel:""}],idx:0,art:(S.match[key]||{}).art};ch=true}}if(ch)save()}).catch(()=>{});
   fetch("playlist-data/index.json?v=1",{cache:"force-cache"}).then(r=>r.ok?r.json():[]).then(index=>{
     if(!Array.isArray(index)||!index.length)return;
     let changed=false;
