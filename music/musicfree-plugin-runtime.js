@@ -1,0 +1,212 @@
+(function (global) {
+  "use strict";
+  const configs = new Map();
+  const active = new Map();
+  let nextCallId = 1;
+  const workerUrl = new URL("musicfree-plugin-worker.js", document.currentScript.src).href;
+  const MAX_SOURCE_CHARS = 2 * 1024 * 1024;
+
+  function normaliseUrl(value) {
+    let url = String(value || "").trim();
+    const githubBlob = url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/([^/]+)\/(.+)$/i);
+    if (githubBlob) url = "https://raw.githubusercontent.com/" + githubBlob[1] + "/" + githubBlob[2] + "/" + githubBlob[3];
+    if (!/^https:\/\//i.test(url)) throw new Error("插件地址必须使用 HTTPS");
+    return url;
+  }
+
+  function extractHosts(source) {
+    const found = new Set();
+    const pattern = /(?:https?:)?\/\/([a-z0-9.-]+\.[a-z]{2,})(?=[:\/?#"'\\])/gi;
+    let match;
+    while ((match = pattern.exec(source)) !== null) {
+      const host = String(match[1]).toLowerCase().replace(/\.$/, "");
+      if (!host || host === "localhost" || host.endsWith(".local") || /^\d+(?:\.\d+){3}$/.test(host)) continue;
+      found.add(host);
+    }
+    return Array.from(found).slice(0, 40);
+  }
+
+  async function digest(source) {
+    if (!global.crypto || !global.crypto.subtle) throw new Error("当前浏览器不支持插件源码完整性校验");
+    const bytes = new TextEncoder().encode(source);
+    const hash = await global.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(hash)).map(function (v) {
+      return v.toString(16).padStart(2, "0");
+    }).join("");
+  }
+
+  async function prepare(url) {
+    url = normaliseUrl(url);
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, 12000);
+    try {
+      const response = await fetch(url, { signal: controller.signal, credentials: "omit", cache: "no-store" });
+      if (!response.ok) throw new Error("下载插件失败：HTTP " + response.status);
+      const source = await response.text();
+      if (!source || source.length > MAX_SOURCE_CHARS) throw new Error("插件源码为空或超过 2 MB 限制");
+      if (/<html[\s>]/i.test(source.slice(0, 500))) throw new Error("插件地址返回了网页，不是 JS 源码");
+      return { url: url, source: source, hosts: extractHosts(source), hash: await digest(source) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function terminate(record, reason) {
+    if (!record) return;
+    if (record.worker) {
+      try { record.worker.terminate(); } catch (e) {}
+      record.worker = null;
+    }
+    if (record.pending) {
+      for (const entry of record.pending.values()) {
+        clearTimeout(entry.timer);
+        if (entry.signal && entry.abort) entry.signal.removeEventListener("abort", entry.abort);
+        entry.reject(new Error(reason || "插件运行环境已关闭"));
+      }
+      record.pending.clear();
+    }
+  }
+
+  function boot(prepared, expectedPlatform) {
+    return new Promise(function (resolve, reject) {
+      let worker;
+      try { worker = new Worker(workerUrl); }
+      catch (error) { reject(new Error("浏览器无法启动插件隔离环境：" + error.message)); return; }
+      const record = {
+        worker: worker, url: prepared.url, source: prepared.source, hosts: prepared.hosts,
+        hash: prepared.hash, meta: null, pending: new Map(), ready: false
+      };
+      const initTimer = setTimeout(function () {
+        terminate(record, "插件初始化超时");
+        reject(new Error("插件初始化超时"));
+      }, 10000);
+
+      worker.addEventListener("message", function (event) {
+        const message = event.data || {};
+        if (message.type === "ready" || message.type === "init-error") {
+          clearTimeout(initTimer);
+          if (message.type === "init-error") {
+            terminate(record, message.error || "插件初始化失败");
+            reject(new Error(message.error || "插件初始化失败"));
+            return;
+          }
+          record.meta = message.meta;
+          record.ready = true;
+          if (!record.meta || !record.meta.platform) {
+            terminate(record, "插件缺少 platform");
+            reject(new Error("插件缺少 platform"));
+            return;
+          }
+          if (expectedPlatform && record.meta.platform !== expectedPlatform) {
+            terminate(record, "插件 platform 与已安装记录不一致");
+            reject(new Error("插件 platform 已变化，请重新确认安装"));
+            return;
+          }
+          resolve(record);
+          return;
+        }
+        if (message.type === "result" || message.type === "call-error") {
+          const pending = record.pending.get(message.id);
+          if (!pending) return;
+          record.pending.delete(message.id);
+          clearTimeout(pending.timer);
+          if (pending.signal && pending.abort) pending.signal.removeEventListener("abort", pending.abort);
+          if (message.type === "call-error") pending.reject(new Error(message.error || "插件执行失败"));
+          else pending.resolve(message.value);
+        }
+      });
+      worker.addEventListener("error", function (event) {
+        clearTimeout(initTimer);
+        const message = event && event.message ? event.message : "插件运行时崩溃";
+        terminate(record, message);
+        if (!record.ready) reject(new Error(message));
+      });
+      worker.postMessage({ type: "init", source: prepared.source, allowedHosts: prepared.hosts });
+    });
+  }
+
+  async function activate(prepared) {
+    const record = await boot(prepared);
+    const meta = record.meta;
+    const item = {
+      platform: meta.platform, url: prepared.url, hash: prepared.hash,
+      hosts: prepared.hosts, name: meta.name, version: meta.version,
+      author: meta.author, description: meta.description, methods: meta.methods
+    };
+    const previous = active.get(meta.platform);
+    if (previous) terminate(previous, "插件被新版本替换");
+    configs.set(meta.platform, item);
+    active.set(meta.platform, record);
+    return item;
+  }
+
+  function register(item) {
+    if (!item || !item.platform || !item.url || !item.hash) return;
+    configs.set(item.platform, Object.assign({}, item));
+  }
+
+  async function ensure(platform) {
+    const current = active.get(platform);
+    if (current && current.worker && current.ready) return current;
+    const config = configs.get(platform);
+    if (!config) throw new Error("插件未安装：" + platform);
+    const prepared = await prepare(config.url);
+    if (prepared.hash !== config.hash) {
+      throw new Error("插件源码已发生变化，请重新审核并更新：" + (config.name || platform));
+    }
+    const record = await boot(prepared, platform);
+    active.set(platform, record);
+    return record;
+  }
+
+  async function call(platform, method, args, options) {
+    options = options || {};
+    if (options.signal && options.signal.aborted) throw new DOMException("Aborted", "AbortError");
+    const record = await ensure(platform);
+    if (options.signal && options.signal.aborted) throw new DOMException("Aborted", "AbortError");
+    const id = nextCallId++;
+    return new Promise(function (resolve, reject) {
+      const timer = setTimeout(function () {
+        record.pending.delete(id);
+        terminate(record, "插件调用超时");
+        active.delete(platform);
+        reject(new Error("插件调用超时（" + (options.timeoutMs || 10000) + " ms）"));
+      }, Math.max(1000, Math.min(20000, Number(options.timeoutMs || 10000))));
+      const abort = function () {
+        terminate(record, "搜索已取消");
+        active.delete(platform);
+      };
+      record.pending.set(id, {
+        resolve: resolve, reject: reject, timer: timer,
+        signal: options.signal || null, abort: abort
+      });
+      if (options.signal) options.signal.addEventListener("abort", abort, { once: true });
+      try {
+        record.worker.postMessage({ type: "call", id: id, method: method, args: args || [] });
+      } catch (error) {
+        record.pending.delete(id);
+        clearTimeout(timer);
+        if (options.signal) options.signal.removeEventListener("abort", abort);
+        reject(error);
+      }
+    });
+  }
+
+  function remove(platform) {
+    const record = active.get(platform);
+    if (record) terminate(record, "插件已卸载");
+    active.delete(platform);
+    configs.delete(platform);
+  }
+
+  global.MusicFreePluginRuntime = {
+    prepare: prepare,
+    activate: activate,
+    register: register,
+    call: call,
+    remove: remove,
+    normaliseUrl: normaliseUrl,
+    get: function (platform) { return configs.get(platform) || null; },
+    list: function () { return Array.from(configs.values()); }
+  };
+})(window);
