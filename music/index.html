@@ -1307,29 +1307,36 @@ const LyricsSource={
     const artist=(track.artist||"").split(",")[0].trim();
     const title=(track.title||"").replace(/\s*[-–]\s*(remaster.*|.*version)$/i,"").replace(/\s*\((feat|with|ft)\.?[^)]*\)/i,"").trim();
     const dur=track.durationMs?Math.round(track.durationMs/1000):"";
-    let d=null;
+    let d=null,lyricsfileLines=null;
+    const parsedFile=item=>item&&item.lyricsfile?parseLyricsfileYaml(item.lyricsfile):null;
+    const hasLyrics=item=>{
+      if(!item||item.instrumental===true)return false;
+      const lines=parsedFile(item);
+      return !!(item.syncedLyrics||item.plainLyrics||(lines&&lines.length));
+    };
     const tryGet=async(withDur)=>{
       const url=`https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}${withDur&&dur?"&duration="+dur:""}`;
       const response=await fetch(url,{headers:{"Accept":"application/json"}});
       return response.ok?response.json():null;
     };
     d=await tryGet(true);
-    if(!d||(!d.syncedLyrics&&!d.plainLyrics&&!d.lyricsfile))d=await tryGet(false)||d;
-    if(!d||(!d.syncedLyrics&&!d.plainLyrics&&!d.lyricsfile)){
+    if(!hasLyrics(d))d=await tryGet(false)||d;
+    if(!hasLyrics(d)){
       const response=await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(artist+" "+title)}`);
       if(response.ok){
         const results=await response.json();
         const candidates=(Array.isArray(results)?results:[])
-          .filter(item=>item.syncedLyrics||item.plainLyrics||item.lyricsfile)
+          .filter(item=>hasLyrics(item))
           .sort((a,b)=>Math.abs((a.duration||0)-Number(dur||0))-Math.abs((b.duration||0)-Number(dur||0)));
         if(candidates.length)d=candidates[0];
       }
     }
-    if(!d)throw new Error("no lyrics");
-    if(d.lyricsfile){
-      const wordLines=parseLyricsfileYaml(d.lyricsfile);
-      if(wordLines&&wordLines.some(line=>line.words&&line.words.length))
-        return{type:"word-synced",lines:wordLines};
+    if(!hasLyrics(d))throw new Error("no lyrics");
+    lyricsfileLines=parsedFile(d);
+    if(lyricsfileLines&&lyricsfileLines.length){
+      if(lyricsfileLines.some(line=>line.words&&line.words.length))
+        return{type:"word-synced",lines:lyricsfileLines};
+      return{type:"synced",lines:lyricsfileLines};
     }
     if(d.syncedLyrics){
       const lines=[];
