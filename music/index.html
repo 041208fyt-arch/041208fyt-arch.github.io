@@ -1325,7 +1325,7 @@ async function workerResolve(track,signal){
   return d;
 }
 async function workerFormats(videoId,signal){
-  const d=await workerGet("/formats?videoId="+encodeURIComponent(videoId),{signal,timeoutMs:3500});
+  const d=await workerGet("/formats?videoId="+encodeURIComponent(videoId),{signal,timeoutMs:5200});
   if(d.videoId!==videoId)throw new Error("服务器返回了不匹配的音源版本");
   return d;
 }
@@ -1495,6 +1495,10 @@ function updateAheadBuffer(rec,el){
   rec.readyState=Number(el.readyState)||0;
   rec.buffered=rec.readyState>=3&&rec.bufferedSeconds>=NEXT_BUFFER_TARGET_SECONDS;
   rec.bufferCheckedAt=Date.now();
+  if(rec.buffered){
+    rec.prebufferLimited=false;
+    if(rec.bufferWatchCleanup)rec.bufferWatchCleanup();
+  }
   updatePreloadIndicator();
   return rec.buffered;
 }
@@ -1525,7 +1529,6 @@ function watchNextBuffer(rec,el){
     if(!rec.buffered)rec.prebufferLimited=true;
     cleanup();updatePreloadIndicator();
   },NEXT_BUFFER_WATCH_MS);
-  check();
 }
 function primeNextAudio(rec,el,seq){
   if(rec.primePromise)return rec.primePromise;
