@@ -1659,6 +1659,9 @@ async function playAt(index,{fromHistory=false}={}){
   const aheadHit=aheadCache.get(trackKey(currentTrack));
   const pre=(aheadHit&&aheadHit.expiresAt>Date.now()&&
     !$("#np-cover-wrap").classList.contains("mv"))?aheadHit:null;
+  // Re-check the live MediaElement buffer at cutover. Safari may evict
+  // buffered bytes after pausing the silent warm-up; never trust a stale flag.
+  const preBuffered=!!(pre&&nextAudioEl.src===pre.fmt.url&&updateAheadBuffer(pre,nextAudioEl));
   /* A ready prefetched track is reusable. Otherwise cancel the old plan
      completely: a manual jump must not keep prefetching the previous next song. */
   if(pre){
@@ -1671,7 +1674,7 @@ async function playAt(index,{fromHistory=false}={}){
   if(pre){
     playSeq++;currentProviderId=pre.providerId||"youtube";currentVideoId=pre.videoId;
     delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
-    startAudio(pre.fmt,pre.videoId,0,nextAudioEl.src===pre.fmt.url?nextAudioEl:null,!!pre.buffered);
+    startAudio(pre.fmt,pre.videoId,0,nextAudioEl.src===pre.fmt.url?nextAudioEl:null,preBuffered);
     return;
   }
   /* Keep the active track first in the network queue. The audio/iframe
