@@ -264,7 +264,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
   <!-- LIBRARY -->
   <section class="view" id="view-library">
     <h1 class="logo">音乐库</h1>
-    <button class="btn btn-dark" id="open-plugins" style="margin:4px 0 14px">插件音源</button>
+    <button class="btn btn-dark" id="open-plugins" style="margin:4px 0 14px">插件音源</button> <button class="btn btn-dark" id="smooth-toggle" style="margin:4px 0 14px">流畅优先：关</button>
     <div id="lib-playlists"></div>
   </section>
   <!-- PLUGINS -->
@@ -818,7 +818,7 @@ const YouTubeSource={
       return{url:f.url,itag:String(f.itag||""),bitrate,codec:family.toUpperCase(),container:inferredContainer,mimeType:mime,support,
         qualityScore:bitrate*efficiency+(support==="probably"?2:0),channels,sampleRate};
     }).filter(Boolean).sort((a,b)=>b.qualityScore-a.qualityScore||b.bitrate-a.bitrate||b.sampleRate-a.sampleRate);
-    return candidates[0]||null;
+    if(localStorage.getItem("mm-smooth")==="1"){const sm=candidates.filter(c=>c.bitrate<=135000).sort((a,b)=>b.bitrate-a.bitrate)[0];if(sm)return sm}return candidates[0]||null;
   },
   async audioFormat(videoId,{local=false,signal=null}={}){
     const key=videoId+(local?"|local":"");
@@ -1311,7 +1311,7 @@ async function playVideoId(id,{startAt=0}={}){
 /* Pick best device-supported format from Worker /resolve response and
    seed _fmtCache so audioFormat() returns instantly. */
 function seedWorkerFormat(videoId,formats){
-  const picked=(formats||[]).map(f=>{
+  const all=(formats||[]).map(f=>{
     if(!f||!f.url||!f.mimeType)return null;
     let support="";try{support=audioEl.canPlayType(f.mimeType)}catch(e){}
     if(!support)return null;
@@ -1319,7 +1319,8 @@ function seedWorkerFormat(videoId,formats){
       codec:String(f.codec||"").toUpperCase(),container:String(f.container||"").toLowerCase(),
       mimeType:f.mimeType,support,expiresAt:Number(f.expiresAt)||0,
       qualityScore:(Number(f.qualityScore)||Number(f.bitrate)||0)+(support==="probably"?2:0)};
-  }).filter(Boolean).sort((a,b)=>b.qualityScore-a.qualityScore||b.bitrate-a.bitrate)[0];
+  }).filter(Boolean).sort((a,b)=>b.qualityScore-a.qualityScore||b.bitrate-a.bitrate);
+  const picked=(localStorage.getItem("mm-smooth")==="1"?(all.filter(c=>c.bitrate<=135000).sort((a,b)=>b.bitrate-a.bitrate)[0]||all[0]):all[0])||null;
   if(picked){
     const softExpiry=Date.now()+4*60*1000;
     const urlExpiry=picked.expiresAt>0?picked.expiresAt-20000:softExpiry;
@@ -1610,6 +1611,7 @@ async function resolveAhead(index,seq){
         // Register before load(): cached responses can emit ready events quickly.
         watchNextBuffer(rec,el);
         fmt={...fmt,url:streamUrl(fmt.url)};if(el.src!==fmt.url){el.src=fmt.url;try{el.load()}catch(e){}}
+        try{fetch(fmt.url,{headers:{Range:"bytes=0-2097151"}}).then(r=>r.arrayBuffer()).catch(()=>{})}catch(e){}
         updateAheadBuffer(rec,el);
         if(!rec.buffered)primeNextAudio(rec,el,seq);
       }
@@ -2429,7 +2431,7 @@ function init(){
   $("#quick-chips").innerHTML=chipHtml;$("#search-chips").innerHTML=chipHtml;
   $$("[data-chip]").forEach(el=>el.onclick=()=>doSearch(el.dataset.chip));
   $$(".tab").forEach(t=>t.onclick=()=>showView(t.dataset.tab));
-  $("#open-plugins").onclick=()=>showView("plugins");
+  (()=>{const b=$("#smooth-toggle");if(b){const sync=()=>b.textContent="流畅优先："+(localStorage.getItem("mm-smooth")==="1"?"开（128kbps）":"关（最高音质）");sync();b.onclick=()=>{localStorage.setItem("mm-smooth",localStorage.getItem("mm-smooth")==="1"?"0":"1");sync();toast("下一首开始生效")}}})();$("#open-plugins").onclick=()=>showView("plugins");
   $("#plugins-back").onclick=()=>showView("library");
   $("#import-btn").onclick=doImport;
   $("#import-url").addEventListener("keydown",e=>{if(e.key==="Enter")doImport()});

@@ -584,6 +584,12 @@ async function withCache(ctx, origin, request, ttlSeconds, producer) {
   let coalesced = !!shared;
   if (!shared) {
     shared = (async () => {
+      const kv = globalThis.__env && globalThis.__env.CACHE;
+      if (kv) {
+        try { const rec = await kv.get(keyId, "json");
+          if (rec && rec.body) return { status: rec.status || 200, body: rec.body, cacheHit: true, storeTask: null };
+        } catch {}
+      }
       if (cache) {
         try {
           const hit = await cache.match(key);
@@ -616,6 +622,8 @@ async function withCache(ctx, origin, request, ttlSeconds, producer) {
           },
         });
         storeTask = cache.put(key, stored).catch(() => {});
+        const kv2 = globalThis.__env && globalThis.__env.CACHE;
+        if (kv2) { const kt = kv2.put(keyId, JSON.stringify({status: response.status, body}), {expirationTtl: Math.max(60, safeTtl)}).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(kt); }
         if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(storeTask);
         else await storeTask;
       }
@@ -736,7 +744,7 @@ async function handlePlaylist(origin, url) {
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env, ctx) { globalThis.__env = env;
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") || "";
     if (request.method === "OPTIONS") {
