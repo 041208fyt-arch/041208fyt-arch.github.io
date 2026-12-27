@@ -461,7 +461,7 @@ const Net={
    On transport/5xx failures skip every Worker route briefly and let the
    client fallback start, rather than waiting repeatedly on the same host. */
 const WORKER_BASE="https://my-music-resolver.theo-music-66fef5.workers.dev";
-function streamUrl(u){return /googlevideo\.com/.test(u||"")?WORKER_BASE+"/stream?k="+WORKER_KEY+"&u="+encodeURIComponent(u):u}
+function streamUrl(u){return u}
 const WORKER_KEY="NOzC8J4ak70c4jly2Dh1B9iAP3cMlO0d";
 let workerFailures=0,workerCircuitUntil=0;
 function noteWorkerFailure(error,timedOut){
