@@ -252,6 +252,13 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
       <input class="pill-input" id="audius-key" placeholder="Audius API Key（可选）" autocomplete="off">
       <div class="import-row"><button class="btn btn-dark" id="audius-save">保存 Audius 设置</button></div>
       <p class="help" id="audius-status">无需会员；曲库以独立音乐与开放授权作品为主，不等于主流商业曲库。</p>
+      <div class="divider" style="height:1px;background:#383838;margin:14px 0"></div>
+      <b style="font-size:14px">MusicFree 第三方插件</b>
+      <p class="help" style="margin:5px 0 8px">可导入兼容 MusicFree 协议的公开 JS 插件。插件在独立 Worker 中运行，不能读取本网站的歌单、账号密钥或页面；网络请求仅允许源码中检测到并经你确认的 HTTPS 域名。浏览器不支持需要 Cookie、自定义音频请求头或 Node 原生模块的插件。</p>
+      <input class="pill-input" id="mf-plugin-url" placeholder="粘贴 MusicFree 插件 .js 地址（建议 GitHub Raw）" autocomplete="url" inputmode="url">
+      <div class="import-row"><button class="btn btn-dark" id="mf-plugin-add">导入插件</button></div>
+      <p class="help" id="mf-plugin-status">尚未导入第三方插件。安装前会显示插件访问的域名与源码指纹。</p>
+      <div id="mf-plugin-list"></div>
     </div>
     <div id="home-recent"></div>
     <h2 class="sec">我的歌单</h2>
@@ -340,6 +347,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
 <div id="sheet"><div class="grab"></div><div id="sheet-body"></div></div>
 <div id="busy"><span class="spin"></span><span id="busy-text">加载中…</span></div>
 <div id="toast"></div>
+<script src="musicfree-plugin-runtime.js"></script>
 <script>
 "use strict";
 /* ============ utils ============ */
@@ -374,6 +382,7 @@ S.repeat=["off","all","one"].includes(S.repeat)?S.repeat:"off";
 S.volume=Math.max(0,Math.min(100,Number.isFinite(Number(S.volume))?Number(S.volume):80));
 S.sourceSettings=S.sourceSettings&&typeof S.sourceSettings==="object"?S.sourceSettings:{};
 S.audiusSettings=S.audiusSettings&&typeof S.audiusSettings==="object"?S.audiusSettings:{};
+S.musicFreePlugins=Array.isArray(S.musicFreePlugins)?S.musicFreePlugins.filter(p=>p&&p.platform&&p.url&&p.hash):[];
 if(!S.last||!Array.isArray(S.last.queue))S.last=null;
 function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 const isFav=t=>S.favorites.some(f=>trackKey(f)===trackKey(t));
@@ -695,12 +704,12 @@ const NavidromeSource={
   config(){return S.sourceSettings||{}},
   configured(){const c=this.config();return !!(c.baseUrl&&c.apiKey)},
   baseUrl(){return String(this.config().baseUrl||"").trim().replace(/\/+$/,"")},
-  async request(endpoint,params={},timeout=6500){
+  async request(endpoint,params={},timeout=6500,signal=null){
     const c=this.config();
     if(!c.baseUrl||!c.apiKey)throw new Error("请先配置 Navidrome 服务器和 API Key");
     const q=new URLSearchParams({v:"1.16.1",c:"MyMusic",f:"json",apiKey:c.apiKey,...params});
     const url=this.baseUrl()+"/rest/"+endpoint+".view?"+q.toString();
-    const raw=await Net.fetchTimeout(url,timeout);
+    const raw=await Net.fetchTimeout(url,timeout,{signal});
     let data;
     try{data=JSON.parse(raw)}catch(e){throw new Error("服务器返回的不是有效 JSON")}
     const response=data["subsonic-response"];
@@ -714,8 +723,8 @@ const NavidromeSource={
     const r=await this.request("ping",{});
     return r.type||"Subsonic";
   },
-  async search(query){
-    const r=await this.request("search3",{query:String(query||"").trim(),songCount:"20",albumCount:"0",artistCount:"0"},7500);
+  async search(query,{signal}={}){
+    const r=await this.request("search3",{query:String(query||"").trim(),songCount:"20",albumCount:"0",artistCount:"0"},7500,signal);
     const songs=r.searchResult3?.song||[];
     return songs.map(song=>{
       const suffix=String(song.suffix||song.contentType||"").split("/").pop().toLowerCase();
@@ -747,15 +756,31 @@ const MusicSources={
     return provider;
   },
   get(id){return this.providers.find(p=>p.id===id)||null},
+  unregister(id){this.providers=this.providers.filter(p=>p.id!==id)},
   async search(query,options={}){
     const active=this.providers.filter(p=>typeof p.enabled!=="function"||p.enabled());
-    const results=await Promise.allSettled(active.map(async provider=>{
-      const tracks=await provider.search(query,options);
-      return (tracks||[]).map(track=>({...track,providerId:track.providerId||provider.id,
-        sourceLabel:track.sourceLabel||provider.name||provider.id}));
+    const finished=[],failures=[];
+    let pending=active.length;
+    const snapshot=()=>({tracks:finished.flatMap(entry=>entry.tracks),failures:failures.slice(),pending});
+    const notify=()=>{if(typeof options.onUpdate==="function"){try{options.onUpdate(snapshot())}catch(e){}}};
+    notify();
+    await Promise.all(active.map(async provider=>{
+      try{
+        if(options.signal&&options.signal.aborted)throw new DOMException("Aborted","AbortError");
+        const found=await provider.search(query,options);
+        if(options.signal&&options.signal.aborted)return;
+        const tracks=(found||[]).map(track=>({...track,
+          providerId:track.providerId||provider.id,
+          sourceLabel:track.sourceLabel||provider.name||provider.id}));
+        finished.push({providerId:provider.id,tracks});
+      }catch(error){
+        if(!(options.signal&&options.signal.aborted)){
+          const failure=error instanceof Error?error:new Error(String(error));
+          failure.providerId=provider.id;failures.push(failure);
+        }
+      }finally{pending=Math.max(0,pending-1);notify()}
     }));
-    return{tracks:results.filter(r=>r.status==="fulfilled").flatMap(r=>r.value),
-      failures:results.filter(r=>r.status==="rejected").map(r=>r.reason)};
+    return snapshot();
   }
 };
 MusicSources.register({
@@ -778,22 +803,22 @@ MusicSources.register({
 MusicSources.register({
   id:"navidrome",name:"Navidrome / OpenSubsonic",
   enabled:()=>NavidromeSource.configured(),
-  search:query=>NavidromeSource.search(query)
+  search:(query,options)=>NavidromeSource.search(query,options)
 });
 const AudiusSource={
   id:"audius",name:"Audius 开放音乐",
   enabled:()=>true,
-  async request(path,timeout=6500){
+  async request(path,timeout=6500,signal=null){
     const key=String(S.audiusSettings?.apiKey||"").trim();
     const headers=key?{"x-api-key":key}:{};
-    const raw=await Net.fetchTimeout("https://api.audius.co/v1"+path,timeout,{headers});
+    const raw=await Net.fetchTimeout("https://api.audius.co/v1"+path,timeout,{headers,signal});
     let payload;
     try{payload=JSON.parse(raw)}catch(e){throw new Error("Audius 返回数据格式异常")}
     if(payload.error)throw new Error(payload.error||"Audius 请求失败");
     return payload.data;
   },
-  async search(query){
-    const data=await this.request("/tracks/search?query="+encodeURIComponent(query)+"&limit=20");
+  async search(query,{signal}={}){
+    const data=await this.request("/tracks/search?query="+encodeURIComponent(query)+"&limit=20",6500,signal);
     if(!Array.isArray(data))throw new Error("Audius 搜索结果格式异常");
     return data.filter(t=>t&&t.id&&t.title&&t.is_streamable!==false).map(t=>{
       const artwork=t.artwork||{};
@@ -812,6 +837,83 @@ const AudiusSource={
 };
 
 MusicSources.register(AudiusSource);
+
+function mapMusicFreeItem(item,record){
+  if(!item||typeof item!=="object")return null;
+  const id=String(item.id||item.mid||item.musicId||"");
+  const title=String(item.title||item.name||"").trim();
+  if(!id||!title)return null;
+  const artist=Array.isArray(item.artist)
+    ?item.artist.map(a=>typeof a==="string"?a:(a&&a.name)||"").filter(Boolean).join(", ")
+    :String(item.artist||item.singer||item.author||"未知歌手");
+  const artwork=String(item.artwork||item.cover||item.coverUrl||item.pic||"");
+  const duration=Number(item.duration||item.durationSeconds||0);
+  return{
+    uri:"musicfree:"+record.platform+":"+id,id,pluginPlatform:record.platform,
+    pluginItem:Object.assign({},item,{platform:item.platform||record.platform,id:id}),
+    providerId:"musicfree:"+record.platform,
+    sourceLabel:"插件 · "+(record.name||record.platform),
+    title:title,artist:artist||"未知歌手",
+    album:String(item.album||item.albumName||""),
+    durationMs:duration>0?duration*1000:Number(item.durationMs||0),
+    cover:artwork
+  };
+}
+
+function registerMusicFreeProvider(record){
+  if(!record||!record.platform)return;
+  MusicFreePluginRuntime.register(record);
+  const providerId="musicfree:"+record.platform;
+  MusicSources.unregister(providerId);
+  MusicSources.register({
+    id:providerId,name:"插件 · "+(record.name||record.platform),
+    enabled:()=>record.enabled!==false,
+    async search(query,{signal}={}){
+      const result=await MusicFreePluginRuntime.call(record.platform,"search",[query,1,"music"],{signal,timeoutMs:9000});
+      const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
+      return items.map(item=>mapMusicFreeItem(item,record)).filter(Boolean);
+    }
+  });
+}
+
+function registerSavedMusicFreePlugins(){
+  S.musicFreePlugins.forEach(registerMusicFreeProvider);
+}
+
+function renderMusicFreePluginList(){
+  const host=$("#mf-plugin-list");
+  if(!host)return;
+  host.innerHTML=S.musicFreePlugins.length?S.musicFreePlugins.map(record=>
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 0;border-top:1px solid #333">'+
+      '<div style="min-width:0"><b style="font-size:13px">'+esc(record.name||record.platform)+'</b>'+
+      '<div class="help" style="margin:2px 0 0">'+esc(record.platform)+' · '+esc((record.hosts||[]).length+' 个授权域名')+'</div></div>'+
+      '<button class="btn btn-outline" style="padding:7px 12px;font-size:12px;flex:none" data-mf-remove="'+esc(record.platform)+'">移除</button>'+
+    '</div>').join(""):'<p class="help">暂时没有安装 MusicFree 插件。</p>';
+}
+
+async function resolveMusicFreeMedia(track,signal){
+  const platform=track.pluginPlatform;
+  const item=track.pluginItem||{};
+  const embedded=item.source&&typeof item.source==="object"?item.source:{};
+  let media=embedded.high||embedded.super||embedded.standard||embedded.low||null;
+  if(!media||!media.url){
+    media=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,"high"],{signal,timeoutMs:12000});
+  }
+  if(!media||!media.url){
+    media=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,"standard"],{signal,timeoutMs:10000});
+  }
+  if(typeof media==="string")media={url:media};
+  if(!media||!media.url)throw new Error("插件没有返回可播放音频地址");
+  if(media.headers&&Object.keys(media.headers).length)
+    throw new Error("该插件要求自定义音频请求头，当前浏览器播放器无法安全附加");
+  if(media.userAgent)throw new Error("该插件要求自定义 User-Agent，浏览器不支持");
+  let url;
+  try{url=new URL(media.url)}catch(e){throw new Error("插件返回的播放地址无效")}
+  if(url.protocol!=="https:")throw new Error("插件返回的音频地址不是 HTTPS，浏览器已阻止");
+  const suffix=url.pathname.split(".").pop().toLowerCase();
+  const codec=({mp3:"MP3",flac:"FLAC",m4a:"AAC",aac:"AAC",opus:"OPUS",ogg:"OGG",wav:"WAV",webm:"WEBM"})[suffix]||"音频";
+  return{url:url.href,bitrate:0,codec:codec,container:suffix};
+}
 
 const LyricsSource={
   async get(track){
@@ -898,9 +1000,9 @@ function armPlaybackWatchdog(mode,id,timeout=16000){
 }
 function retryAudioSource(id,startAt,seq){
   if(seq!==playSeq||playMode!=="audio"||currentVideoId!==id||audioRetryPending)return;
-  if(currentProviderId==="navidrome"||currentProviderId==="audius"){
+  if(currentProviderId==="navidrome"||currentProviderId==="audius"||currentProviderId==="musicfree"){
     clearPlaybackWatchdog();setTrackLoading(false);
-    toast(currentProviderId==="audius"?"Audius 这首曲目暂时无法播放":"个人音乐库连接失败，请检查服务器状态或网络",3600);
+    toast(currentProviderId==="audius"?"Audius 这首曲目暂时无法播放":currentProviderId==="musicfree"?"第三方插件音源无法播放，正在切换下一首":"个人音乐库连接失败，请检查服务器状态或网络",3600);
     nextTrack(true);return;
   }
   audioRetryPending=true;
@@ -1166,7 +1268,7 @@ async function preloadNextTrack(){
   if(next<0||next>=queue.length||next===qIndex){next=computeNextIndex();plannedNextIndex=next}
   if(next<0)return;
   const track=queue[next];
-  if(!track||trackKey(track)===trackKey(currentTrack)||track.providerId==="navidrome"||track.providerId==="audius")return;
+  if(!track||trackKey(track)===trackKey(currentTrack)||track.providerId==="navidrome"||track.providerId==="audius"||String(track.providerId||"").startsWith("musicfree:"))return;
   const key=trackKey(track);
   if(preloadState&&preloadState.index===next&&preloadState.key===key)return;
   if(preloadPendingKey===key)return;
@@ -1218,6 +1320,24 @@ async function playAt(index,{fromHistory=false}={}){
     return;
   }
   invalidatePreload();
+  if(String(currentTrack.providerId||"").startsWith("musicfree:")){
+    currentProviderId="musicfree";
+    currentVideoId=currentTrack.uri;
+    setTrackLoading(true,"正在解析第三方插件音源…");
+    try{
+      const fmt=await resolveMusicFreeMedia(currentTrack,matchController.signal);
+      if(seq!==matchSeq||matchController.signal.aborted)return;
+      startAudio(fmt,currentVideoId,0);
+    }catch(error){
+      if(seq!==matchSeq||matchController.signal.aborted)return;
+      setTrackLoading(false);
+      toast("第三方插件播放失败："+(error.message||"音源不可用"),3600);
+      setTimeout(()=>nextTrack(true),700);
+    }finally{
+      if(activeMatchController===matchController)activeMatchController=null;
+    }
+    return;
+  }
   if((currentTrack.providerId==="navidrome"||currentTrack.providerId==="audius")&&currentTrack.streamUrl){
     currentProviderId=currentTrack.providerId;
     currentVideoId=currentProviderId+":"+String(currentTrack.id||currentTrack.uri);
@@ -1681,24 +1801,32 @@ async function doSearch(q){
   const controller=searchController,seq=++searchSeq;
   showView("search");$("#search-q").value=q;
   $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在并行搜索可用音源…</p>';
+  const renderSnapshot=snapshot=>{
+    if(seq!==searchSeq||controller.signal.aborted)return;
+    searchTracks=snapshot.tracks.slice();
+    if(searchTracks.length){
+      $("#search-results").innerHTML=(snapshot.pending>0?
+        '<p class="sub" style="padding:4px 4px 10px">已显示可用结果，仍在搜索其他音源…</p>':
+        (snapshot.failures.length?'<p class="sub" style="padding:4px 4px 10px">部分音源暂时不可用，已显示可用来源。</p>':""))+
+        searchTracks.map((t,i)=>trackRow(t,i,"search")).join("");
+      bindTrackRows($("#search-results"),searchTracks,"搜索");
+    }else if(snapshot.pending>0){
+      $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在连接可用音源…</p>';
+    }else{
+      const reason=snapshot.failures[0];
+      $("#search-results").innerHTML='<div class="empty"><div class="big">'+
+        (NavidromeSource.configured()||S.musicFreePlugins.length?"搜索源暂时不可用":"没搜到")+
+        '</div><p>'+esc(reason?.message||"换个关键词试试。")+'</p></div>';
+    }
+  };
   const result=await MusicSources.search(q,{
     signal:controller.signal,
+    onUpdate:renderSnapshot,
     onFallback:()=>{if(seq===searchSeq)$("#search-results").innerHTML=
       '<p class="sub" style="padding:14px 4px">正在切换 YouTube 备用节点…</p>'}
   });
   if(seq!==searchSeq||controller.signal.aborted)return;
-  searchTracks=result.tracks;
-  if(searchTracks.length){
-    $("#search-results").innerHTML=(result.failures.length?
-      '<p class="sub" style="padding:4px 4px 10px">部分音源暂时不可用，已显示可用来源。</p>':"")+
-      searchTracks.map((t,i)=>trackRow(t,i,"search")).join("");
-    bindTrackRows($("#search-results"),searchTracks,"搜索");
-  }else{
-    const reason=result.failures[0];
-    $("#search-results").innerHTML='<div class="empty"><div class="big">'+
-      (NavidromeSource.configured()?"搜索源暂时不可用":"没搜到")+
-      '</div><p>'+esc(reason?.message||"换个关键词试试。")+'</p></div>';
-  }
+  renderSnapshot(result);
 }
 /* import */
 async function doImport(){
@@ -1749,6 +1877,45 @@ function init(){
     $("#audius-status").textContent=S.audiusSettings.apiKey?"Audius API Key 已保存在当前设备。":"已清除 API Key，继续使用公开读取。";
     toast("Audius 设置已保存");
   };
+  registerSavedMusicFreePlugins();
+  renderMusicFreePluginList();
+  $("#mf-plugin-add").onclick=async()=>{
+    const button=$("#mf-plugin-add"),status=$("#mf-plugin-status");
+    const url=$("#mf-plugin-url").value.trim();
+    if(!url){toast("先粘贴插件 JS 地址");return}
+    button.disabled=true;status.textContent="正在下载并检查插件源码…";
+    try{
+      const prepared=await MusicFreePluginRuntime.prepare(url);
+      const domains=prepared.hosts.length?prepared.hosts.join("\n"):"未检测到静态域名（插件可能使用动态地址，网络请求可能无法通过隔离策略）";
+      const accepted=confirm("将导入 MusicFree 插件。\n\n源码 SHA-256："+prepared.hash.slice(0,20)+"…\n\n检测到的 HTTPS 域名：\n"+domains+
+        "\n\n插件会收到搜索词和歌曲信息，但不能访问本网站的歌单、账号密钥或页面。仅在你信任该插件时继续。");
+      if(!accepted){status.textContent="已取消导入。";return}
+      const record=await MusicFreePluginRuntime.activate(prepared);
+      const saved={
+        platform:record.platform,url:record.url,hash:record.hash,hosts:record.hosts,
+        name:record.name,version:record.version,author:record.author,description:record.description,
+        methods:record.methods,enabled:true
+      };
+      S.musicFreePlugins=S.musicFreePlugins.filter(item=>item.platform!==saved.platform);
+      S.musicFreePlugins.push(saved);save();
+      registerMusicFreeProvider(saved);renderMusicFreePluginList();
+      $("#mf-plugin-url").value="";
+      status.textContent="已安装："+saved.name+"（"+saved.platform+"）。源码有更新时需要重新审核。";
+      toast("MusicFree 插件已接入搜索");
+    }catch(error){
+      status.textContent="导入失败："+(error.message||"未知错误");
+      toast("插件导入失败："+(error.message||"未知错误"),4200);
+    }finally{button.disabled=false}
+  };
+  $("#mf-plugin-list").onclick=e=>{
+    const button=e.target.closest("[data-mf-remove]");
+    if(!button)return;
+    const platform=button.dataset.mfRemove;
+    MusicFreePluginRuntime.remove(platform);
+    MusicSources.unregister("musicfree:"+platform);
+    S.musicFreePlugins=S.musicFreePlugins.filter(item=>item.platform!==platform);
+    save();renderMusicFreePluginList();toast("已移除插件："+platform);
+  };
   $("#nd-status").textContent=NavidromeSource.configured()?"已配置 Navidrome / OpenSubsonic。":"未配置。";
   $("#nd-save").onclick=()=>{
     S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\/+$/,""),apiKey:$("#nd-key").value.trim()};
@@ -1797,6 +1964,7 @@ function init(){
   $$("[data-close-panel]").forEach(el=>el.onclick=()=>
     el.closest(".panel").classList.remove("on"));
   $("#tool-mv").onclick=e=>{
+    if(currentProviderId!=="youtube"){toast("当前音源不提供 YouTube MV");return}
     const w=$("#np-cover-wrap");
     const toMv=!w.classList.contains("mv");
     w.classList.toggle("mv",toMv);
