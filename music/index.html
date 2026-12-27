@@ -150,6 +150,11 @@ body.paused .bars i{animation-play-state:paused}
 #np-title .ta{font-size:15px;color:var(--sub2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 #np-quality{font-size:11px;font-weight:600;color:var(--sub);margin-top:3px;letter-spacing:.02em}
 #np-quality.hq{color:var(--green)}
+#np-preload{font-size:11px;font-weight:600;color:var(--sub);margin-top:2px;min-height:14px}
+#np-preload.ready{color:var(--green)}
+#mini-preload{display:none;font-size:10px;font-weight:700;color:var(--sub);white-space:nowrap}
+#mini-preload.on{display:block}
+#mini-preload.ready{color:var(--green)}
 #seek-wrap{margin-top:16px}
 #seek{-webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:2px;background:rgba(255,255,255,.3);outline:none}
 #seek::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#fff}
@@ -283,7 +288,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
 <div id="bottombar">
   <button id="mini">
     <img id="mini-cover" alt="">
-    <span class="meta"><span class="tt" id="mini-title"></span><br><span class="ta" id="mini-artist"></span></span>
+    <span class="meta"><span class="tt" id="mini-title"></span><br><span class="ta" id="mini-artist"></span><span id="mini-preload"></span></span>
     <span class="ctl" id="mini-like"></span>
     <span class="ctl" id="mini-play"></span>
     <span class="ctl" id="mini-next"></span>
@@ -307,7 +312,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
     </div>
     <div id="np-cover-wrap"><div id="ytwrap"></div><img id="np-cover" alt=""><div id="np-loading" role="status" aria-live="polite"><span class="np-spinner"></span><span id="np-loading-text">正在准备播放…</span></div></div>
     <div id="np-title-row">
-      <div id="np-title"><div class="tt" id="np-tt">—</div><div class="ta" id="np-ta">—</div><div id="np-quality"></div></div>
+      <div id="np-title"><div class="tt" id="np-tt">—</div><div class="ta" id="np-ta">—</div><div id="np-quality"></div><div id="np-preload"></div></div>
     <audio id="audio-el" playsinline preload="auto"></audio><audio id="audio-next" playsinline preload="auto" style="display:none"></audio>
       <button class="icon-btn" id="np-like" style="color:#fff"></button>
     </div>
@@ -485,6 +490,25 @@ const YouTubeSource={
   _warmOrigins:new Set(),
   _matchPending:new Map(),
   _fmtPending:new Map(),
+  _statsKey:"mm-instance-stats",
+  instanceStats(){try{return JSON.parse(localStorage.getItem(this._statsKey)||"{}")}catch(e){return{}}},
+  recordInstance(base,ok,ms){
+    try{
+      const st=this.instanceStats(),cur=st[base]||{ok:0,fail:0,lat:null};
+      if(ok){cur.ok++;cur.lat=cur.lat==null?Math.round(ms):Math.round(cur.lat*0.6+ms*0.4)}
+      else{cur.fail++;cur.lat=cur.lat==null?6000:Math.round(cur.lat*0.7+6000*0.3)}
+      cur.last=Date.now();st[base]=cur;
+      localStorage.setItem(this._statsKey,JSON.stringify(st));
+    }catch(e){}
+  },
+  sortByLatency(list){
+    const st=this.instanceStats();
+    return list.slice().sort((a,b)=>{
+      const la=st[a]&&st[a].lat!=null?st[a].lat:3000;
+      const lb=st[b]&&st[b].lat!=null?st[b].lat:3000;
+      return la-lb;
+    });
+  },
   warmOrigins(bases){
     if(typeof document==="undefined"||!document.head)return;
     for(const base of (bases||[]).slice(0,4)){
@@ -522,7 +546,7 @@ const YouTubeSource={
     }
     /* Serve cached/fallback instances immediately. Discovery refreshes in
        the background and can join the same request in raceApi(). */
-    return current.slice();
+    return this.sortByLatency(current);
   },
   async raceApi(path,transform,timeout=5000,signal=null){
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
@@ -533,21 +557,40 @@ const YouTubeSource={
     const abortAll=()=>controllers.forEach(controller=>controller.abort());
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     if(signal)signal.addEventListener("abort",abortAll,{once:true});
-    const attempt=async base=>{
+    const attempt=async (base,ms)=>{
       if(raceSettled||signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       const controller=new AbortController();controllers.push(controller);
-      const text=await Net.fetchTimeout(base+path,timeout,{signal:controller.signal});
-      const value=transform(JSON.parse(text));
-      if(value==null)throw new Error("音源实例没有返回可用数据");
-      return value;
+      const t0=performance.now();
+      try{
+        const text=await Net.fetchTimeout(base+path,ms||timeout,{signal:controller.signal});
+        const value=transform(JSON.parse(text));
+        if(value==null)throw new Error("音源实例没有返回可用数据");
+        this.recordInstance(base,true,performance.now()-t0);
+        return value;
+      }catch(e){
+        if(!(signal&&signal.aborted)&&!raceSettled)this.recordInstance(base,false,performance.now()-t0);
+        throw e;
+      }
     };
-    const requests=initialBases.map(attempt);
+    /* Last-known-good instance first, alone, short cap: a healthy
+       instance answers in <1s and we skip spraying every instance;
+       a dead one costs at most 2.5s, then the parallel race runs. */
+    const stats=this.instanceStats();
+    const best=initialBases[0];
+    if(best&&stats[best]&&stats[best].ok>0&&(stats[best].lat||9999)<2500){
+      try{return await attempt(best,Math.min(2500,timeout))}
+      catch(e){
+        if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+        /* fall through to full race below */
+      }
+    }
+    const requests=initialBases.map(base=>attempt(base));
     if(discovery){
       requests.push(discovery.then(refreshed=>{
         if(raceSettled||signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
         const extra=(refreshed||[]).filter(base=>!initialBases.includes(base)).slice(0,4);
         if(!extra.length)throw new Error("没有新的音源实例");
-        return Promise.any(extra.map(attempt));
+        return Promise.any(extra.map(base=>attempt(base)));
       }));
     }
     try{
@@ -894,7 +937,7 @@ function setTrackLoading(loading,message="正在加载音源…"){
     if(message&&message!==loadingMsg){loadingMsg=message;loadingSince=Date.now()}
     const paint=()=>{if(label&&trackLoading){
       const s=Math.floor((Date.now()-loadingSince)/1000);
-      label.textContent=loadingMsg+(s>=3?`（已等待 ${s} 秒）`:"")}};
+      label.textContent=loadingMsg+(s>=1?`（${s}秒）`:"")}};
     paint();
     if(!loadingTimer)loadingTimer=setInterval(paint,1000);
   }else{
@@ -1009,6 +1052,7 @@ document.addEventListener("pointerdown",unlockAudio,{once:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
 let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1,preloadController=null;
+let aheadCache=new Map(),aheadPending=new Map(),plannedAhead=[],aheadSeq=0;
 
 let ytScriptLoading=false;
 function loadYT(){
@@ -1073,7 +1117,7 @@ function startAudio(fmt,id,startAt=0,preEl=null){
   const codec=(fmt.codec||"Audio").toUpperCase();
   const container=(fmt.container||"").toUpperCase();
   setQuality(kbps?"音质 "+codec+" · "+kbps+"kbps"+(container?" · "+container:""):"音频流 "+codec,false);
-  setTrackLoading(true,"音频已找到，正在缓冲…");
+  setTrackLoading(true,"缓冲中…");
   if(startAt>0)audioEl.addEventListener("loadedmetadata",()=>{
     if(isCurrentAudioEvent())try{audioEl.currentTime=startAt}catch(e){}
   },{once:true});
@@ -1143,7 +1187,7 @@ let pendingVideo=null;
 async function playVideoId(id,{startAt=0}={}){
   currentProviderId="youtube";
   currentVideoId=id;const seq=++playSeq;clearPlaybackWatchdog();audioRetryPending=false;delete audioEl.dataset.localTried;delete audioEl.dataset.iframeTried;
-  setTrackLoading(true,"正在选择设备支持的最佳音质…");
+  setTrackLoading(true,"选流中…");
   if($("#np-cover-wrap").classList.contains("mv")){playViaIframe(id,startAt);return}
   setQuality("音质加载中…",false);
   try{const fmt=await YouTubeSource.audioFormat(id);if(seq!==playSeq)return;startAudio(fmt,id,startAt)}
@@ -1177,60 +1221,166 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
   finally{if(YouTubeSource._matchPending.get(key)===entry)YouTubeSource._matchPending.delete(key)}
 }
 
+function updatePreloadIndicator(){
+  const np=$("#np-preload"),mini=$("#mini-preload");
+  let text="",ready=false;
+  if(currentTrack&&queue.length&&S.repeat!=="one"){
+    const next=plannedAhead.length?plannedAhead[0]:plannedNextIndex;
+    if(next>=0&&queue[next]){
+      const key=trackKey(queue[next]);
+      const entry=aheadCache.get(key);
+      if(entry&&entry.expiresAt>Date.now()){
+        ready=true;
+        text=entry.buffered?"● 下一首已预载（已缓冲）":"● 下一首已预载";
+      }else if(aheadPending.has(key))text="○ 下一首预载中…";
+      else text="○ 下一首等待预载";
+    }
+  }
+  for(const el of [np,mini]){
+    if(!el)continue;
+    el.textContent=text;
+    el.classList.toggle("ready",ready);
+    el.classList.toggle("on",!!text);
+  }
+}
+function planAheadIndices(count=3){
+  if(!queue.length||qIndex<0||S.repeat==="one")return[];
+  const out=[],simPlayed=new Set(playedSet);
+  let cur=qIndex;
+  for(let n=0;n<count;n++){
+    let next=-1;
+    if(S.shuffle){
+      const rest=queue.map((_,i)=>i).filter(i=>!simPlayed.has(i));
+      if(rest.length)next=rest[Math.floor(Math.random()*rest.length)];
+      else if(S.repeat==="all"&&queue.length>1){
+        const r2=queue.map((_,i)=>i).filter(i=>i!==cur);
+        next=r2[Math.floor(Math.random()*r2.length)];
+      }
+    }else{
+      if(cur+1<queue.length)next=cur+1;
+      else if(S.repeat==="all"&&queue.length>1)next=0;
+    }
+    if(next<0||next===cur)break;
+    out.push(next);simPlayed.add(next);cur=next;
+  }
+  return out;
+}
 function invalidatePreload(){
+  aheadSeq++;
+  for(const entry of aheadPending.values()){try{entry.controller.abort()}catch(e){}}
+  aheadPending.clear();aheadCache.clear();plannedAhead=[];
   if(preloadController){preloadController.abort();preloadController=null}
   preloadState=null;plannedNextIndex=-1;preloadPendingKey="";
   if(nextAudioEl){try{nextAudioEl.pause();nextAudioEl.removeAttribute("src");nextAudioEl.load()}catch(e){}}
+  updatePreloadIndicator();
 }
 function computeNextIndex(){
-  if(!queue.length||qIndex<0||S.repeat==="one")return -1;
-  if(S.shuffle){
-    const rest=queue.map((_,i)=>i).filter(i=>!playedSet.has(i));
-    if(rest.length)return rest[Math.floor(Math.random()*rest.length)];
-    if(S.repeat==="all"){const r2=queue.map((_,i)=>i).filter(i=>i!==qIndex);
-      return r2.length?r2[Math.floor(Math.random()*r2.length)]:-1}
-    return -1;
-  }
-  if(qIndex+1<queue.length)return qIndex+1;
-  return S.repeat==="all"&&queue.length>1?0:-1;
+  if(plannedAhead.length)return plannedAhead[0];
+  const plan=planAheadIndices(1);
+  return plan.length?plan[0]:-1;
 }
-async function preloadNextTrack(){
-  if(!currentTrack||!queue.length||qIndex<0||S.repeat==="one")return;
-  if($("#np-cover-wrap").classList.contains("mv"))return;
-  let next=plannedNextIndex;
-  if(next<0||next>=queue.length||next===qIndex){next=computeNextIndex();plannedNextIndex=next}
-  if(next<0)return;
-  const track=queue[next];
-  if(!track||trackKey(track)===trackKey(currentTrack)||String(track.providerId||"").startsWith("musicfree:"))return;
-  const key=trackKey(track);
-  if(preloadState&&preloadState.index===next&&preloadState.key===key)return;
-  if(preloadPendingKey===key)return;
-  if(preloadController)preloadController.abort();
-  const controller=new AbortController();
-  preloadController=controller;
-  preloadPendingKey=key;
-  const seqAtStart=matchSeq;
+/* Warm the connection + first bytes of the next track. googlevideo
+   usually allows CORS range reads; if it does not, this fails silently
+   and the <audio> element load below is the fallback. iOS Safari may
+   still throttle buffering of a non-playing element — the format URL
+   being cached is the part that reliably removes the slow stages. */
+async function warmAudioBytes(entry){
   try{
-    const providerId=String(track.providerId||"youtube");
-    const videoId=await resolveTrack(track,{silent:true,signal:controller.signal});
-    if(!videoId||controller.signal.aborted||seqAtStart!==matchSeq)return;
-    const fmt=await YouTubeSource.audioFormat(videoId);
-    if(controller.signal.aborted||seqAtStart!==matchSeq||plannedNextIndex!==next||
-       !queue[next]||trackKey(queue[next])!==key)return;
-    preloadState={index:next,key,videoId,fmt,providerId,ready:false,expiresAt:Date.now()+3.5*60*1000};
-    upgradeCover(track);
-    const el=nextAudioEl;
-    el.preload="auto";el.src=fmt.url;
-    const mark=()=>{if(preloadState&&preloadState.key===key)preloadState.ready=true};
-    el.addEventListener("canplay",mark,{once:true});
-    el.addEventListener("canplaythrough",mark,{once:true});
-    try{el.load()}catch(e){}
-  }catch(e){
-    /* Playback still resolves normally when the user reaches this track. */
-  }finally{
-    if(preloadController===controller)preloadController=null;
-    if(preloadPendingKey===key)preloadPendingKey="";
+    const c=new AbortController();
+    const id=setTimeout(()=>c.abort(),8000);
+    const r=await fetch(entry.fmt.url,{headers:{Range:"bytes=0-524287"},signal:c.signal});
+    clearTimeout(id);
+    if(r.ok||r.status===206){
+      entry.warm=true;
+      try{await r.arrayBuffer()}catch(e){}
+    }
+  }catch(e){/* CORS/network: silent */}
+  updatePreloadIndicator();
+}
+async function resolveAhead(index,seq){
+  const track=queue[index];
+  if(!track)return;
+  const key=trackKey(track);
+  if(key===trackKey(currentTrack))return;
+  if(String(track.providerId||"").startsWith("musicfree:"))return;
+  const hit=aheadCache.get(key);
+  if(hit&&hit.expiresAt>Date.now()){hit.index=index;return}
+  if(aheadPending.has(key))return aheadPending.get(key).promise;
+  const controller=new AbortController();
+  const entry={controller,promise:null};
+  entry.promise=(async()=>{
+    try{
+      const videoId=await resolveTrack(track,{silent:true,signal:controller.signal});
+      if(!videoId||controller.signal.aborted||seq!==aheadSeq)return;
+      const fmt=await YouTubeSource.audioFormat(videoId);
+      if(controller.signal.aborted||seq!==aheadSeq)return;
+      const rec={index,key,videoId,fmt,providerId:String(track.providerId||"youtube"),
+        ready:true,buffered:false,warm:false,expiresAt:Date.now()+3.5*60*1000};
+      aheadCache.set(key,rec);
+      if(plannedAhead[0]===index){
+        preloadState=rec;preloadPendingKey="";
+        const el=nextAudioEl;
+        el.preload="auto";
+        if(el.src!==fmt.url){el.src=fmt.url;try{el.load()}catch(e){}}
+        const mark=()=>{rec.buffered=true;updatePreloadIndicator()};
+        el.addEventListener("canplay",mark,{once:true});
+        el.addEventListener("canplaythrough",mark,{once:true});
+        warmAudioBytes(rec);
+      }
+      upgradeCover(track);
+    }catch(e){/* resolves normally when reached */}
+    finally{
+      if(aheadPending.get(key)===entry)aheadPending.delete(key);
+      updatePreloadIndicator();
+    }
+  })();
+  aheadPending.set(key,entry);
+  updatePreloadIndicator();
+  return entry.promise;
+}
+/* Resolve match+format for the next 3 tracks, concurrency 2, starting
+   the moment a track is tapped — not after it starts playing. */
+function preloadNextTrack(){
+  if(!currentTrack||!queue.length||qIndex<0||S.repeat==="one"){
+    plannedAhead=[];plannedNextIndex=-1;updatePreloadIndicator();return;
   }
+  if($("#np-cover-wrap").classList.contains("mv"))return;
+  /* Keep an already-planned shuffle order stable; replan only when the
+     current track changed or the plan no longer starts after qIndex. */
+  const planValid=plannedAhead.length&&plannedAhead[0]!==qIndex&&
+    queue[plannedAhead[0]]&&trackKey(queue[plannedAhead[0]])!==trackKey(currentTrack);
+  if(!planValid)plannedAhead=planAheadIndices(3);
+  else if(plannedAhead.length<3){
+    /* refill to 3 ahead after advancing */
+    const last=plannedAhead[plannedAhead.length-1];
+    let cur=last;const sim=new Set([...playedSet,...plannedAhead]);
+    while(plannedAhead.length<3){
+      let next=-1;
+      if(S.shuffle){
+        const rest=queue.map((_,i)=>i).filter(i=>!sim.has(i));
+        if(rest.length)next=rest[Math.floor(Math.random()*rest.length)];
+        else if(S.repeat==="all"&&queue.length>1){const r2=queue.map((_,i)=>i).filter(i=>i!==cur);next=r2[Math.floor(Math.random()*r2.length)]}
+      }else{
+        if(cur+1<queue.length)next=cur+1;
+        else if(S.repeat==="all"&&queue.length>1)next=0;
+      }
+      if(next<0||next===cur||plannedAhead.includes(next))break;
+      plannedAhead.push(next);sim.add(next);cur=next;
+    }
+  }
+  plannedNextIndex=plannedAhead.length?plannedAhead[0]:-1;
+  const seq=aheadSeq;
+  const targets=plannedAhead.slice();
+  updatePreloadIndicator();
+  let cursor=0;
+  const worker=async()=>{
+    while(cursor<targets.length){
+      const index=targets[cursor++];
+      if(seq!==aheadSeq)return;
+      await resolveAhead(index,seq);
+    }
+  };
+  worker();worker();
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
@@ -1239,7 +1389,7 @@ async function playAt(index,{fromHistory=false}={}){
   activeMatchController=matchController;
   clearPlaybackWatchdog();pauseCurrent();playSeq++;playMode=null;currentVideoId=null;audioRetryPending=false;setPlayingUI(false);
   const seq=++matchSeq;
-  qIndex=index;currentTrack=queue[index];setTrackLoading(true,"正在匹配歌曲音源…");
+  qIndex=index;currentTrack=queue[index];setTrackLoading(true,"匹配中…");
   playedSet.add(index);
   if(!fromHistory&&history[history.length-1]!==index)history.push(index);
   pushRecent(currentTrack);
@@ -1249,18 +1399,26 @@ async function playAt(index,{fromHistory=false}={}){
   loadLyrics(currentTrack);
   const cachedMatch=!!(currentTrack.videoId||
     (S.match[trackKey(currentTrack)]&&S.match[trackKey(currentTrack)].candidates.length));
-  if(cachedMatch)setTrackLoading(true,"音源已缓存，正在缓冲…");
-  const pre=(preloadState&&preloadState.index===index&&
-    preloadState.key===trackKey(currentTrack)&&preloadState.expiresAt>Date.now()&&
-    !$("#np-cover-wrap").classList.contains("mv"))?preloadState:null;
+  if(cachedMatch)setTrackLoading(true,"选流中（匹配已缓存）…");
+  const aheadHit=aheadCache.get(trackKey(currentTrack));
+  const pre=(aheadHit&&aheadHit.expiresAt>Date.now()&&
+    !$("#np-cover-wrap").classList.contains("mv"))?aheadHit:null;
+  /* Advance the plan: drop the track we just moved to, keep the rest
+     of the ahead-cache alive (that is the whole point of preloading). */
+  plannedAhead=plannedAhead.filter(i=>i!==index);
+  aheadCache.delete(trackKey(currentTrack));
+  preloadState=null;
   if(pre){
-    preloadState=null;preloadController=null;plannedNextIndex=-1;
     playSeq++;currentProviderId=pre.providerId||"youtube";currentVideoId=pre.videoId;
     delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
-    startAudio(pre.fmt,pre.videoId,0,nextAudioEl);
+    setTrackLoading(true,"已预载，正在缓冲…");
+    startAudio(pre.fmt,pre.videoId,0,nextAudioEl.src===pre.fmt.url?nextAudioEl:null);
+    preloadNextTrack();
     return;
   }
-  invalidatePreload();
+  /* Not preloaded: start resolving the following tracks NOW, in
+     parallel with this track's own match, not after it plays. */
+  preloadNextTrack();
   if(String(currentTrack.providerId||"").startsWith("musicfree:")){
     currentProviderId="musicfree";
     currentVideoId=currentTrack.uri;
@@ -1300,6 +1458,8 @@ function startQueue(tracks,startIndex,from){
 }
 function nextIndex(){
   if(!queue.length)return -1;
+  if(plannedAhead.length&&plannedAhead[0]<queue.length&&plannedAhead[0]!==qIndex&&
+     S.repeat!=="one")return plannedAhead[0];
   if(plannedNextIndex>=0&&plannedNextIndex<queue.length&&plannedNextIndex!==qIndex&&
      S.repeat!=="one")return plannedNextIndex;
   if(S.shuffle){
@@ -1977,7 +2137,7 @@ function init(){
     get queue(){return queue},get qIndex(){return qIndex},
     get currentTrack(){return currentTrack},get currentVideoId(){return currentVideoId},
     get playerState(){return playerState},get playMode(){return playMode},
-    get qualityLabel(){return qualityLabel},get audioEl(){return audioEl},get nextAudioEl(){return nextAudioEl},get preloadState(){return preloadState},get plannedNextIndex(){return plannedNextIndex},YouTubeSource,setMarquee,displayCover,invalidatePreload,preloadNextTrack};
+    get qualityLabel(){return qualityLabel},get audioEl(){return audioEl},get nextAudioEl(){return nextAudioEl},get preloadState(){return preloadState},get plannedNextIndex(){return plannedNextIndex},get aheadCache(){return aheadCache},get aheadPending(){return aheadPending},get plannedAhead(){return plannedAhead},planAheadIndices,updatePreloadIndicator,YouTubeSource,setMarquee,displayCover,invalidatePreload,preloadNextTrack};
 }
 document.addEventListener("DOMContentLoaded",init);
 </script>
