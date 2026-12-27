@@ -1389,16 +1389,11 @@ let pendingVideo=null;
 /* Audio-first: choose the highest estimated-quality audio stream that
    this browser reports as playable (Opus/Vorbis/AAC), then fall back
    to the YouTube iframe. In MV mode, play the visible video instead. */
-async function playVideoId(id,{startAt=0}={}){
-  currentProviderId="youtube";
-  currentVideoId=id;const seq=++playSeq;clearPlaybackWatchdog();audioRetryPending=false;delete audioEl.dataset.localTried;delete audioEl.dataset.iframeTried;
-  setTrackLoading(true,"选流中…");
-  if($("#np-cover-wrap").classList.contains("mv")){playViaIframe(id,startAt);return}
-  setQuality("音质加载中…",false);
-  try{const fmt=await YouTubeSource.audioFormat(id);if(seq!==playSeq)return;startAudio(fmt,id,startAt)}
-  catch(e){if(seq!==playSeq)return;playViaIframe(id,startAt)}
+async function playVideoId(){
+  /* Legacy YouTube IDs may remain in an imported queue, but must never
+     start a YouTube request. Re-resolve the current item through NetEase. */
+  if(currentTrack)playAt(Math.max(0,qIndex));
 }
-
 /* Pick best device-supported format from Worker /resolve response and
    seed _fmtCache so audioFormat() returns instantly. */
 function seedWorkerFormat(videoId,formats){
