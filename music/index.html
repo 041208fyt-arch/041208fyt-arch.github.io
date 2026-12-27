@@ -3220,8 +3220,11 @@ function init(){
       if(event.pointerType==="mouse")pauseAutoFollow();
     },{passive:true});
   }
-  $("#tool-queue").onclick=()=>{$("#panel-lyrics").classList.remove("on");
-    renderQueue();$("#panel-queue").classList.toggle("on")};
+  $("#tool-queue").onclick=()=>{
+    $("#panel-lyrics").classList.remove("on");
+    $("#tool-lyrics").classList.remove("on");
+    renderQueue();$("#panel-queue").classList.toggle("on");
+  };
   $("[data-close-panel]").forEach(el=>el.onclick=()=>{
     const panel=el.closest(".panel");
     panel.classList.remove("on");
