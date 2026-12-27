@@ -1,0 +1,73 @@
+name: My Music validation
+
+on:
+  push:
+    branches:
+      - music-fast-start-2026-12-27
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "music/**"
+      - ".github/workflows/my-music-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-and-invariants:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check standalone JavaScript
+        run: |
+          node --check music/musicfree-plugin-runtime.js
+          node --check music/musicfree-plugin-worker.js
+
+      - name: Parse all inline application scripts
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const vm = require('node:vm');
+          const html = fs.readFileSync('music/index.html', 'utf8');
+          const blocks = [...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script>/gi)]
+            .filter((match) => !/\\bsrc\\s*=/.test(match[1]))
+            .map((match) => match[2]);
+          if (blocks.length !== 3) {
+            throw new Error(`Expected 3 inline JavaScript blocks, found ${blocks.length}`);
+          }
+          blocks.forEach((source, index) => {
+            new vm.Script(source, { filename: `music-index-inline-${index + 1}.js` });
+          });
+          console.log(`Parsed ${blocks.length} inline JavaScript blocks`);
+          NODE
+
+      - name: Check playback and plugin safety invariants
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const runtime = fs.readFileSync('music/musicfree-plugin-runtime.js', 'utf8');
+          const worker = fs.readFileSync('music/musicfree-plugin-worker.js', 'utf8');
+          const html = fs.readFileSync('music/index.html', 'utf8');
+
+          assert.match(runtime, /authorizePlaybackUrl/);
+          assert.match(runtime, /type: "cancel"/);
+          assert.match(worker, /message\\.type === "cancel"/);
+          assert.match(worker, /activeCalls/);
+          assert.match(worker, /credentials: "omit"/);
+          assert.match(worker, /redirect: "error"/);
+          assert.match(html, /MusicFreePluginRuntime\\.authorizePlaybackUrl/);
+          assert.match(html, /getMediaSource/);
+          assert.match(html, /preloadController/);
+          assert.match(html, /providerId==="navidrome"\\|\\|providerId==="audius"/);
+          console.log('Playback and plugin safety invariants passed');
+          NODE
