@@ -2817,6 +2817,18 @@ function init(){
     netease:"https://raw.githubusercontent.com/xiajiajun516/MusicFreePlugins/master/musicfree-aggregate-plugin.js",
     yinyuetai:"https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/yinyuetai/index.js"
   };
+  if(!(S.musicFreePlugins||[]).length){
+    (async()=>{try{
+      const url=mfPresets.netease;
+      const prepared=await MusicFreePluginRuntime.prepare(url);
+      const record=await MusicFreePluginRuntime.activate(prepared);
+      const saved={platform:record.platform,url:record.url,hash:record.hash,hosts:record.hosts,
+        name:record.name,version:record.version,author:record.author,description:record.description,
+        methods:record.methods,enabled:true};
+      S.musicFreePlugins=[saved];save();registerMusicFreeProvider(saved);
+      renderMusicFreePluginList();toast("网易云音源已自动接入");
+    }catch(e){}})();
+  }
   $("#mf-preset-netease").onclick=()=>{$("#mf-plugin-url").value=mfPresets.netease;$("#mf-plugin-add").click()};
   $("#mf-preset-maoerfm").onclick=()=>{$("#mf-plugin-url").value=mfPresets.maoerfm;$("#mf-plugin-add").click()};
   $("#mf-preset-yinyuetai").onclick=()=>{$("#mf-plugin-url").value=mfPresets.yinyuetai;$("#mf-plugin-add").click()};
