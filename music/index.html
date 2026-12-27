@@ -232,22 +232,6 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
   <!-- HOME -->
   <section class="view on" id="view-home">
     <h1 class="logo"><span class="dot"><svg viewBox="0 0 24 24" fill="#000"><path d="M8 5.5v13l11-6.5z"/></svg></span>My Music</h1>
-    <div class="chips" id="quick-chips"></div>
-    <h2 class="sec">导入 Spotify 歌单</h2>
-    <div class="card">
-      <div class="import-row" style="margin-top:0">
-        <input class="pill-input" id="import-url" placeholder="粘贴 Spotify 歌单 / 专辑链接" autocomplete="off">
-        <button class="btn btn-green" id="import-btn">导入</button>
-      </div>
-      <p class="help">在 Spotify 里打开歌单 → <b>…</b> → <b>分享</b> → <b>复制链接</b>，粘贴到这里。不用登录你的账号。<br>
-      私密歌单先改成<b>公开</b>再复制链接，导入完可改回私密；或者用下面的歌名清单导入。</p>
-      <details>
-        <summary>用歌名清单导入（私密歌单 / 超过100首）</summary>
-        <input class="pill-input" id="paste-name" placeholder="歌单名字" style="margin:10px 0 8px">
-        <textarea class="pill-input" id="paste-list" placeholder="一行一首，格式：歌手 - 歌名&#10;Drake - God's Plan&#10;Avril Lavigne - Complicated"></textarea>
-        <button class="btn btn-dark" id="paste-btn" style="margin-top:10px">创建歌单</button>
-      </details>
-    </div>
     <h2 class="sec">你的歌单</h2>
     <div id="home-playlists"></div>
   </section>
@@ -265,6 +249,21 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
   <section class="view" id="view-library">
     <h1 class="logo">音乐库</h1>
     <button class="btn btn-dark" id="open-plugins" style="margin:4px 0 14px">插件音源</button> <button class="btn btn-dark" id="smooth-toggle" style="margin:4px 0 14px">流畅优先：关</button> <button class="btn btn-dark" id="source-priority" style="margin:4px 0 14px">音源优先：YouTube</button>
+    <h2 class="sec">导入 Spotify 歌单</h2>
+    <div class="card">
+      <div class="import-row" style="margin-top:0">
+        <input class="pill-input" id="import-url" placeholder="粘贴 Spotify 歌单 / 专辑链接" autocomplete="off">
+        <button class="btn btn-green" id="import-btn">导入</button>
+      </div>
+      <p class="help">在 Spotify 里打开歌单 → <b>…</b> → <b>分享</b> → <b>复制链接</b>，粘贴到这里。不用登录你的账号。<br>
+      私密歌单先改成<b>公开</b>再复制链接，导入完可改回私密；或者用下面的歌名清单导入。</p>
+      <details>
+        <summary>用歌名清单导入（私密歌单 / 超过100首）</summary>
+        <input class="pill-input" id="paste-name" placeholder="歌单名字" style="margin:10px 0 8px">
+        <textarea class="pill-input" id="paste-list" placeholder="一行一首，格式：歌手 - 歌名&#10;Drake - God's Plan&#10;Avril Lavigne - Complicated"></textarea>
+        <button class="btn btn-dark" id="paste-btn" style="margin-top:10px">创建歌单</button>
+      </details>
+    </div>
     <div id="lib-playlists"></div>
   </section>
   <!-- PLUGINS -->
@@ -2445,7 +2444,7 @@ function playlistCard(p){
 }
 function renderPlaylists(){
   const fav=getPlaylist(FAV_ID);
-  const all=[fav,...S.playlists];
+  const all=[fav,...[...S.playlists].sort((a,b)=>(b.lastPlayed||0)-(a.lastPlayed||0))];
   const html=S.playlists.length||S.favorites.length
     ?`<div class="pl-grid">${all.map(playlistCard).join("")}</div>`
     :`<div class="empty"><div class="big">还没有歌单</div>
@@ -2507,7 +2506,7 @@ async function ensureSeedTracks(p){
   seedTrackPending.set(key,pending);
   try{return await pending}finally{if(seedTrackPending.get(key)===pending)seedTrackPending.delete(key)}
 }
-async function openPlaylist(id){
+async function openPlaylist(id){{const _p=S.playlists.find(x=>x.id===id);if(_p){_p.lastPlayed=Date.now();save()}}
   const p=getPlaylist(id);if(!p)return;
   curPlaylistId=id;
   const seq=++playlistOpenSeq;
