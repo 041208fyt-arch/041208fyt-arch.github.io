@@ -1910,27 +1910,10 @@ async function resolveAhead(index,seq){
 /* Resolve only the immediate next track, after the current track starts.
    This keeps the active song's lookup and first audio bytes highest priority. */
 function preloadNextTrack(){
-  if(!currentTrack||!queue.length||qIndex<0||S.repeat==="one"){
-    plannedAhead=[];plannedNextIndex=-1;updatePreloadIndicator();return;
-  }
-  if($("#np-cover-wrap").classList.contains("mv"))return;
-  /* Only keep one immediate next-track plan. */
-  const planValid=plannedAhead.length&&plannedAhead[0]!==qIndex&&
-    queue[plannedAhead[0]]&&trackKey(queue[plannedAhead[0]])!==trackKey(currentTrack);
-  if(!planValid)plannedAhead=planAheadIndices(1);
-  plannedNextIndex=plannedAhead.length?plannedAhead[0]:-1;
-  const seq=aheadSeq;
-  const targets=plannedAhead.slice(0,1);
+  /* YouTube-specific next-track preloading is intentionally disabled:
+     NetEase plugin playback resolves and streams its own media URLs. */
+  plannedAhead=[];plannedNextIndex=-1;
   updatePreloadIndicator();
-  let cursor=0;
-  const worker=async()=>{
-    while(cursor<targets.length){
-      const index=targets[cursor++];
-      if(seq!==aheadSeq)return;
-      await resolveAhead(index,seq);
-    }
-  };
-  worker();
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
@@ -2050,55 +2033,39 @@ function onTrackEnded(){
 }
 function togglePlay(){
   if(!currentTrack)return;
-  if(!playMode){if(currentVideoId)playVideoId(currentVideoId);return}
+  if(!playMode){playAt(Math.max(0,qIndex));return}
   if(playerState===1)pauseCurrent();else resumeCurrent();
 }
 async function changeVersion(){
   if(!currentTrack)return;
+  const rec=getNetEasePlugin();
+  if(!rec){toast("网易云插件未启用");return}
   const key=trackKey(currentTrack);
-  busy("加载可选版本…");
+  busy("搜索网易云版本…");
   try{
-    if(!S.match[key]||!S.match[key].candidates||S.match[key].candidates.length<2){
-      try{const d=await workerResolve(currentTrack);
-        if(d.candidates&&d.candidates.length){
-          const prev=S.match[key]||{};
-          S.match[key]={candidates:d.candidates.filter(c=>c&&c.videoId).map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
-            idx:prev.idx||0,art:prev.art,pluginChoice:prev.pluginChoice};save();
-        }}catch(e){}
-    }
-    let pluginItems=[];
-    const recs=(S.musicFreePlugins||[]).filter(r=>r.enabled!==false);
-    for(const rec of recs){
-      try{
-        const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-          [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:12000});
-        const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-        pluginItems=pluginItems.concat(items.slice(0,5).map(it=>mapMusicFreeItem(it,rec)).filter(Boolean));
-      }catch(e){}
-    }
-    const cands=(S.match[key]&&S.match[key].candidates)||[];
-    const curIdx=(S.match[key]&&S.match[key].idx)||0;
-    const items=[];
-    const pcNow=(S.match[key]||{}).pluginChoice;
-    pluginItems.forEach(m=>{
-      const isCur=pcNow&&String(pcNow.id)===String(m.id);
-      items.push({label:(isCur?"● ":"○ ")+"网易云 · "+m.artist+" — "+String(m.title||"").slice(0,40),
-        fn:async()=>{S.match[key]=S.match[key]||{candidates:[],idx:0};
-          S.match[key].pluginChoice=m;save();busy("网易云版本加载中…");
-          try{const fmt=await resolveMusicFreeMedia(m);
-            currentProviderId=m.providerId;currentVideoId=m.uri||m.id;
-            startAudio(fmt,currentVideoId,0);toast("已选网易云版本");
-          }catch(e){toast("网易云版本播放失败："+(e.message||""))}
-          finally{busy(null)}}});
-    });
-    cands.forEach((c,i)=>{
-      items.push({label:(!pcNow&&i===curIdx?"● ":"○ ")+"YouTube · "+(c.channel||"未知频道")+" — "+String(c.title||"").slice(0,40),
-        fn:()=>{S.match[key].idx=i;delete S.match[key].pluginChoice;save();
-          playVideoId(c.videoId);toast("已选 YouTube 版本")}});
-    });
-    if(!items.length){toast("没有可选版本");return}
-    openSheet("选择版本",currentTrack.title+" · "+(currentTrack.artist||""),items);
-  }catch(e){toast("加载版本失败，稍后再试")}
+    const result=await MusicFreePluginRuntime.call(rec.platform,"search",
+      [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:15000});
+    const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
+    const mapped=items.slice(0,12).map(item=>mapMusicFreeItem(item,rec)).filter(Boolean);
+    if(!mapped.length){toast("网易云没有返回可选版本");return}
+    const current=(S.match[key]||{}).pluginChoice;
+    openSheet("选择网易云版本",currentTrack.title+" · "+(currentTrack.artist||""),
+      mapped.map(item=>({
+        label:(current&&String(current.id)===String(item.id)?"● ":"○ ")+
+          item.artist+" — "+String(item.title||"").slice(0,45),
+        fn:async()=>{
+          busy("网易云版本加载中…");
+          try{
+            const fmt=await resolveMusicFreeMedia(item);
+            S.match[key]=S.match[key]||{candidates:[],idx:0};
+            S.match[key].pluginChoice=item;save();
+            currentProviderId=item.providerId;currentVideoId=item.uri||item.id;
+            startAudio(fmt,currentVideoId,0);toast("已切换网易云版本");
+          }catch(error){toast("网易云版本播放失败："+(error.message||""))}
+          finally{busy(null)}
+        }
+      })));
+  }catch(error){toast("网易云版本搜索失败："+(error.message||""))}
   finally{busy(null)}
 }
 /* Album art priority: iTunes -> Deezer -> Spotify cover -> YT thumb.
@@ -2834,18 +2801,7 @@ function init(){
     renderQueue();$("#panel-queue").classList.toggle("on")};
   $$("[data-close-panel]").forEach(el=>el.onclick=()=>
     el.closest(".panel").classList.remove("on"));
-  $("#tool-mv").onclick=e=>{
-    toast("当前默认音源为网易云，不提供 YouTube MV");return;
-    const w=$("#np-cover-wrap");
-    const toMv=!w.classList.contains("mv");
-    w.classList.toggle("mv",toMv);
-    e.currentTarget.classList.toggle("on",toMv);
-    if(!currentVideoId)return;
-    /* Switch engine at the same position: MV = iframe video,
-       cover = AAC audio stream. */
-    if(toMv&&playMode==="audio")playVideoId(currentVideoId,{startAt:curTime()});
-    else if(!toMv&&playMode==="yt")playVideoId(currentVideoId,{startAt:curTime()});
-  };
+  $("#tool-mv").onclick=()=>{toast("当前默认音源为网易云，不提供 YouTube MV")};
   $("#tool-version").onclick=changeVersion;
   $("#tool-sleep").onclick=()=>{
     openSheet("睡眠定时","到时间自动暂停",[15,30,60].map(m=>({label:m+" 分钟",fn:()=>{
