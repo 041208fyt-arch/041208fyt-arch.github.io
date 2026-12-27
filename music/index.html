@@ -2906,15 +2906,15 @@ function init(){
   const chipHtml=chips.map(c=>`<button class="chip" data-chip="${esc(c)}">${esc(c)}</button>`).join("");
   $("#search-chips").innerHTML=chipHtml;
   $$("[data-chip]").forEach(el=>el.onclick=()=>doSearch(el.dataset.chip));
-  $(".tab").forEach(t=>t.onclick=()=>showView(t.dataset.tab));
+  Array.from(document.querySelectorAll(".tab")).forEach(t=>t.onclick=()=>showView(t.dataset.tab));
   $("#home-search-btn").onclick=()=>{showView("search");$("#search-q").focus()};
   $("#home-library-btn").onclick=()=>showView("library");
   $("#home-view-all").onclick=()=>showView("library");
   $("#home-featured-more").onclick=()=>showView("library");
   $("#home-recent-more").onclick=()=>openPlaylist(RECENT_ID);
   $("#home-favorites").onclick=()=>openPlaylist(FAV_ID);
-  $("[data-home-scroll]").forEach(button=>button.onclick=()=>{
-    $(".home-chips .hchip").forEach(chip=>chip.classList.toggle("on",chip===button));
+  Array.from(document.querySelectorAll("[data-home-scroll]")).forEach(button=>button.onclick=()=>{
+    Array.from(document.querySelectorAll(".home-chips .hchip")).forEach(chip=>chip.classList.toggle("on",chip===button));
     const target=$("#"+button.dataset.homeScroll);
     if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
   });
