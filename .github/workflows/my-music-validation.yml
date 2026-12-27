@@ -38,8 +38,8 @@ jobs:
           const fs = require('node:fs');
           const vm = require('node:vm');
           const html = fs.readFileSync('music/index.html', 'utf8');
-          const blocks = [...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script>/gi)]
-            .filter((match) => !/\\bsrc\\s*=/.test(match[1]))
+          const blocks = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+            .filter((match) => !/\bsrc\s*=/.test(match[1]))
             .map((match) => match[2]);
           if (blocks.length !== 3) {
             throw new Error(`Expected 3 inline JavaScript blocks, found ${blocks.length}`);
@@ -59,15 +59,15 @@ jobs:
           const worker = fs.readFileSync('music/musicfree-plugin-worker.js', 'utf8');
           const html = fs.readFileSync('music/index.html', 'utf8');
 
-          assert.match(runtime, /authorizePlaybackUrl/);
-          assert.match(runtime, /type: "cancel"/);
-          assert.match(worker, /message\\.type === "cancel"/);
-          assert.match(worker, /activeCalls/);
-          assert.match(worker, /credentials: "omit"/);
-          assert.match(worker, /redirect: "error"/);
-          assert.match(html, /MusicFreePluginRuntime\\.authorizePlaybackUrl/);
-          assert.match(html, /getMediaSource/);
-          assert.match(html, /preloadController/);
-          assert.match(html, /providerId==="navidrome"\\|\\|providerId==="audius"/);
+          assert.ok(runtime.includes('authorizePlaybackUrl'));
+          assert.ok(runtime.includes('type: "cancel"'));
+          assert.ok(worker.includes('message.type === "cancel"'));
+          assert.ok(worker.includes('activeCalls'));
+          assert.ok(worker.includes('credentials: "omit"'));
+          assert.ok(worker.includes('redirect: "error"'));
+          assert.ok(html.includes('MusicFreePluginRuntime.authorizePlaybackUrl'));
+          assert.ok(html.includes('getMediaSource'));
+          assert.ok(html.includes('preloadController'));
+          assert.ok(html.includes('providerId==="navidrome"||providerId==="audius"'));
           console.log('Playback and plugin safety invariants passed');
           NODE
