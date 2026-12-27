@@ -368,16 +368,16 @@ const Net={
     try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw new Error("HTTP "+r.status);return await r.text()}
     finally{clearTimeout(id);if(signal)signal.removeEventListener("abort",abort)}
   },
-  async viaProxy(url,{validate=null,onRetry=null,signal=null}={}){
+  async viaProxy(url,{validate=null,onRetry=null,signal=null,timeoutMs=12000,rounds=2,parallel=2}={}){
     const target="https://api.allorigins.win/raw?url="+encodeURIComponent(url);
     let lastErr=null;
-    for(let round=0;round<2;round++){
+    for(let round=0;round<rounds;round++){
       if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
-      const controllers=[new AbortController(),new AbortController()];
+      const controllers=Array.from({length:Math.max(1,Math.min(3,parallel))},()=>new AbortController());
       const abortAll=()=>controllers.forEach(controller=>controller.abort());
       if(signal)signal.addEventListener("abort",abortAll,{once:true});
       const attempt=async controller=>{
-        const text=await this.fetchTimeout(target,12000,{signal:controller.signal});
+        const text=await this.fetchTimeout(target,timeoutMs,{signal:controller.signal});
         if(text.length<200||/Request Timeout|error code/i.test(text.slice(0,200)))throw new Error("代理超时");
         if(validate&&!validate(text))throw new Error("内容不完整");
         return text;
@@ -390,7 +390,7 @@ const Net={
         abortAll();
         if(signal)signal.removeEventListener("abort",abortAll);
       }
-      if(round===0){if(onRetry)onRetry(1);await sleep(450)}
+      if(round+1<rounds){if(onRetry)onRetry(round+1);await sleep(350)}
     }
     throw lastErr||new Error("网络失败");
   }
@@ -457,45 +457,60 @@ const YouTubeSource={
   _instancePromise:null,
   _matchPending:new Map(),
   _fmtPending:new Map(),
-  async instances(){
-    const now=Date.now();
-    const ttl=this._instances&&this._instances.length>1?5*60*1000:60*1000;
-    if(this._instances&&now-this._instancesAt<ttl)return this._instances;
-    if(this._instancePromise)return this._instancePromise;
+  instances(){
     const fallback=["https://yt.chocolatemoo53.com"];
-    this._instancePromise=(async()=>{
-      try{
-        const text=await Net.fetchTimeout("https://api.invidious.io/instances.json",2500);
-        const data=JSON.parse(text);
-        const list=Array.isArray(data)
-          ?data.filter(([,info])=>info&&info.type==="https"&&info.api&&info.cors)
-            .map(([,info])=>String(info.uri||"").replace(/\/$/,"")).filter(Boolean)
-          :[];
-        return [...new Set([...fallback,...list])].slice(0,8);
-      }catch(e){return fallback}
-    })();
-    try{
-      this._instances=await this._instancePromise;
-      this._instancesAt=Date.now();
-      return this._instances;
-    }finally{
-      this._instancePromise=null;
+    const current=Array.isArray(this._instances)&&this._instances.length
+      ?this._instances:fallback;
+    const now=Date.now();
+    const ttl=current.length>1?5*60*1000:60*1000;
+    if(!this._instancePromise&&now-this._instancesAt>=ttl){
+      this._instancePromise=(async()=>{
+        try{
+          const text=await Net.fetchTimeout("https://api.invidious.io/instances.json",2500);
+          const data=JSON.parse(text);
+          const list=Array.isArray(data)
+            ?data.filter(([,info])=>info&&info.type==="https"&&info.api&&info.cors)
+              .map(([,info])=>String(info.uri||"").replace(/\/$/,"")).filter(Boolean)
+            :[];
+          this._instances=[...new Set([...fallback,...list])].slice(0,8);
+        }catch(e){
+          if(!Array.isArray(this._instances)||!this._instances.length)this._instances=fallback;
+        }
+        this._instancesAt=Date.now();
+        return this._instances;
+      })().finally(()=>{this._instancePromise=null});
     }
+    /* Serve cached/fallback instances immediately. Discovery refreshes in
+       the background and can join the same request in raceApi(). */
+    return current.slice();
   },
   async raceApi(path,transform,timeout=5000,signal=null){
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
-    const bases=(await this.instances()).slice(0,4);
-    const controllers=bases.map(()=>new AbortController());
+    const initialBases=this.instances().slice(0,4);
+    const discovery=this._instancePromise;
+    const controllers=[];
     const abortAll=()=>controllers.forEach(controller=>controller.abort());
-    if(signal&&signal.aborted){abortAll();throw new DOMException("Aborted","AbortError")}
+    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     if(signal)signal.addEventListener("abort",abortAll,{once:true});
-    try{
-      return await Promise.any(bases.map(async(base,index)=>{
-        const text=await Net.fetchTimeout(base+path,timeout,{signal:controllers[index].signal});
-        const value=transform(JSON.parse(text));
-        if(value==null)throw new Error("音源实例没有返回可用数据");
-        return value;
+    const attempt=async base=>{
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      const controller=new AbortController();controllers.push(controller);
+      const text=await Net.fetchTimeout(base+path,timeout,{signal:controller.signal});
+      const value=transform(JSON.parse(text));
+      if(value==null)throw new Error("音源实例没有返回可用数据");
+      return value;
+    };
+    const requests=initialBases.map(attempt);
+    if(discovery){
+      requests.push(discovery.then(refreshed=>{
+        if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+        const extra=(refreshed||[]).filter(base=>!initialBases.includes(base)).slice(0,4);
+        if(!extra.length)throw new Error("没有新的音源实例");
+        return Promise.any(extra.map(attempt));
       }));
+    }
+    try{
+      return await Promise.any(requests);
     }catch(e){
       if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       throw e.errors&&e.errors.length?e.errors[0]:e;
@@ -521,7 +536,7 @@ const YouTubeSource={
       if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       const html=await Net.viaProxy(
         "https://www.youtube.com/results?search_query="+encodeURIComponent(query),
-        {validate:t=>t.includes("ytInitialData"),onRetry,signal});
+        {validate:t=>t.includes("ytInitialData"),onRetry,signal,timeoutMs:4200,rounds:1,parallel:1});
       const data=this.extractInitialData(html);
       const vids=this.collectVideos(data);
       const seen=new Set(),uniq=[];
@@ -1601,6 +1616,9 @@ function init(){
         toast("定时已关")}}]))};
   $("#sheet-mask").onclick=closeSheet;
   renderPlaylists();syncPlayButtons();syncModeButtons();
+  /* Discover source instances in the background before the first tap.
+     This method returns cached/fallback hosts synchronously. */
+  YouTubeSource.instances();
   /* restore last queue (paused) */
   if(S.last&&S.last.queue&&S.last.queue.length){
     queue=S.last.queue;qIndex=Math.min(S.last.qIndex||0,queue.length-1);
