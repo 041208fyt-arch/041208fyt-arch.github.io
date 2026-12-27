@@ -254,9 +254,13 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
       <p class="help" id="audius-status">无需会员；曲库以独立音乐与开放授权作品为主，不等于主流商业曲库。</p>
       <div class="divider" style="height:1px;background:#383838;margin:14px 0"></div>
       <b style="font-size:14px">MusicFree 第三方插件</b>
-      <p class="help" style="margin:5px 0 8px">可导入兼容 MusicFree 协议的公开 JS 插件。插件在独立 Worker 中运行，不能读取本网站的歌单、账号密钥或页面；网络请求仅允许源码中检测到并经你确认的 HTTPS 域名。浏览器不支持需要 Cookie、自定义音频请求头或 Node 原生模块的插件。</p>
+      <p class="help" style="margin:5px 0 8px">可导入兼容 MusicFree 协议的公开 JS 插件。插件在独立 Worker 中运行，不能读取本网站的歌单、账号密钥或页面；网络请求仅允许经你确认的 HTTPS 域名。第三方接口还必须支持浏览器 CORS。浏览器不支持需要 Cookie、自定义音频请求头或 Node 原生模块的插件。</p>
       <input class="pill-input" id="mf-plugin-url" placeholder="粘贴 MusicFree 插件 .js 地址（建议 GitHub Raw）" autocomplete="url" inputmode="url">
-      <div class="import-row"><button class="btn btn-dark" id="mf-plugin-add">导入插件</button></div>
+      <div class="import-row">
+        <button class="btn btn-dark" id="mf-plugin-add">导入插件</button>
+        <button class="btn btn-outline" id="mf-preset-maoerfm">猫耳FM示例</button>
+        <button class="btn btn-outline" id="mf-preset-yinyuetai">音悦台示例</button>
+      </div>
       <p class="help" id="mf-plugin-status">尚未导入第三方插件。安装前会显示插件访问的域名与源码指纹。</p>
       <div id="mf-plugin-list"></div>
     </div>
@@ -895,14 +899,22 @@ async function resolveMusicFreeMedia(track,signal){
   const platform=track.pluginPlatform;
   const item=track.pluginItem||{};
   const embedded=item.source&&typeof item.source==="object"?item.source:{};
-  let media=embedded.high||embedded.super||embedded.standard||embedded.low||null;
-  if(!media||!media.url){
-    media=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,"high"],{signal,timeoutMs:12000});
+  const qualities=["super","high","standard","low"];
+  let media=null;
+  for(const quality of qualities){
+    const value=embedded[quality];
+    if(value&&((typeof value==="string"&&value)||(typeof value==="object"&&value.url))){
+      media=typeof value==="string"?{url:value}:value;break;
+    }
   }
-  if(!media||!media.url){
-    media=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,"standard"],{signal,timeoutMs:10000});
+  if(!media&&item.url)media={url:item.url};
+  if(!media){
+    for(const quality of qualities){
+      const value=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,quality],{signal,timeoutMs:9000});
+      const candidate=typeof value==="string"?{url:value}:value;
+      if(candidate&&candidate.url){media=candidate;break}
+    }
   }
-  if(typeof media==="string")media={url:media};
   if(!media||!media.url)throw new Error("插件没有返回可播放音频地址");
   if(media.headers&&Object.keys(media.headers).length)
     throw new Error("该插件要求自定义音频请求头，当前浏览器播放器无法安全附加");
@@ -1886,6 +1898,12 @@ function init(){
       record.hosts.push(detail.host);save();renderMusicFreePluginList();
     }
   });
+  const mfPresets={
+    maoerfm:"https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/maoerfm/index.js",
+    yinyuetai:"https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/yinyuetai/index.js"
+  };
+  $("#mf-preset-maoerfm").onclick=()=>{$("#mf-plugin-url").value=mfPresets.maoerfm;$("#mf-plugin-add").click()};
+  $("#mf-preset-yinyuetai").onclick=()=>{$("#mf-plugin-url").value=mfPresets.yinyuetai;$("#mf-plugin-add").click()};
   $("#mf-plugin-add").onclick=async()=>{
     const button=$("#mf-plugin-add"),status=$("#mf-plugin-status");
     const url=$("#mf-plugin-url").value.trim();
