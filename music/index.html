@@ -331,7 +331,21 @@ function busy(msg){if(msg){$("#busy-text").textContent=msg;$("#busy").classList.
 /* ============ state (all local) ============ */
 const LS="theoMusic.v1";
 let S={playlists:[],favorites:[],recent:[],match:{},shuffle:false,repeat:"off",volume:80,last:null};
-try{const raw=localStorage.getItem(LS);if(raw)S=Object.assign(S,JSON.parse(raw))}catch(e){}
+try{
+  const raw=localStorage.getItem(LS);
+  if(raw){
+    const parsed=JSON.parse(raw);
+    if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))S=Object.assign(S,parsed);
+  }
+}catch(e){}
+S.playlists=Array.isArray(S.playlists)?S.playlists.filter(p=>p&&typeof p==="object").map(p=>({...p,tracks:Array.isArray(p.tracks)?p.tracks.filter(Boolean):[]})):[];
+S.favorites=Array.isArray(S.favorites)?S.favorites.filter(Boolean):[];
+S.recent=Array.isArray(S.recent)?S.recent.filter(Boolean).slice(0,30):[];
+S.match=S.match&&typeof S.match==="object"&&!Array.isArray(S.match)?S.match:{};
+S.shuffle=!!S.shuffle;
+S.repeat=["off","all","one"].includes(S.repeat)?S.repeat:"off";
+S.volume=Math.max(0,Math.min(100,Number.isFinite(Number(S.volume))?Number(S.volume):80));
+if(!S.last||!Array.isArray(S.last.queue))S.last=null;
 function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 const isFav=t=>S.favorites.some(f=>trackKey(f)===trackKey(t));
 function toggleFav(t){const k=trackKey(t);
@@ -347,18 +361,28 @@ const Net={
     try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw new Error("HTTP "+r.status);return await r.text()}
     finally{clearTimeout(id);if(signal)signal.removeEventListener("abort",abort)}
   },
-  async viaProxy(url,{validate=null,onRetry=null}={}){
-    const target="https://api.allorigins.win/raw?url="+encodeURIComponent(url);let lastErr=null;
+  async viaProxy(url,{validate=null,onRetry=null,signal=null}={}){
+    const target="https://api.allorigins.win/raw?url="+encodeURIComponent(url);
+    let lastErr=null;
     for(let round=0;round<2;round++){
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       const controllers=[new AbortController(),new AbortController()];
+      const abortAll=()=>controllers.forEach(controller=>controller.abort());
+      if(signal)signal.addEventListener("abort",abortAll,{once:true});
       const attempt=async controller=>{
         const text=await this.fetchTimeout(target,12000,{signal:controller.signal});
         if(text.length<200||/Request Timeout|error code/i.test(text.slice(0,200)))throw new Error("代理超时");
-        if(validate&&!validate(text))throw new Error("内容不完整");return text;
+        if(validate&&!validate(text))throw new Error("内容不完整");
+        return text;
       };
       try{return await Promise.any(controllers.map(attempt))}
-      catch(e){lastErr=e.errors&&e.errors.length?e.errors[0]:e}
-      finally{controllers.forEach(controller=>controller.abort())}
+      catch(e){
+        if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+        lastErr=e.errors&&e.errors.length?e.errors[0]:e;
+      }finally{
+        abortAll();
+        if(signal)signal.removeEventListener("abort",abortAll);
+      }
       if(round===0){if(onRetry)onRetry(1);await sleep(450)}
     }
     throw lastErr||new Error("网络失败");
@@ -443,9 +467,13 @@ const YouTubeSource={
     this._instances=await this._instancePromise;
     return this._instances;
   },
-  async raceApi(path,transform,timeout=8000){
+  async raceApi(path,transform,timeout=8000,signal=null){
+    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     const bases=(await this.instances()).slice(0,4);
     const controllers=bases.map(()=>new AbortController());
+    const abortAll=()=>controllers.forEach(controller=>controller.abort());
+    if(signal&&signal.aborted){abortAll();throw new DOMException("Aborted","AbortError")}
+    if(signal)signal.addEventListener("abort",abortAll,{once:true});
     try{
       return await Promise.any(bases.map(async(base,index)=>{
         const text=await Net.fetchTimeout(base+path,timeout,{signal:controllers[index].signal});
@@ -454,12 +482,14 @@ const YouTubeSource={
         return value;
       }));
     }catch(e){
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       throw e.errors&&e.errors.length?e.errors[0]:e;
     }finally{
-      controllers.forEach(controller=>controller.abort());
+      abortAll();
+      if(signal)signal.removeEventListener("abort",abortAll);
     }
   },
-  async searchInvidious(query){
+  async searchInvidious(query,signal=null){
     const path="/api/v1/search?q="+encodeURIComponent(query)+"&type=video";
     return this.raceApi(path,data=>{
       if(!Array.isArray(data))throw new Error("搜索结果格式异常");
@@ -468,14 +498,15 @@ const YouTubeSource={
       }));
       if(!videos.length)throw new Error("当前实例没有搜索结果");
       return videos.slice(0,20);
-    },8000);
+    },8000,signal);
   },
-  async search(query,onRetry){
-    try{return await this.searchInvidious(query)}
+  async search(query,onRetry,{signal=null}={}){
+    try{return await this.searchInvidious(query,signal)}
     catch(e){
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       const html=await Net.viaProxy(
         "https://www.youtube.com/results?search_query="+encodeURIComponent(query),
-        {validate:t=>t.includes("ytInitialData"),onRetry});
+        {validate:t=>t.includes("ytInitialData"),onRetry,signal});
       const data=this.extractInitialData(html);
       const vids=this.collectVideos(data);
       const seen=new Set(),uniq=[];
@@ -483,23 +514,59 @@ const YouTubeSource={
       return uniq.slice(0,20);
     }
   },
+  normalizeText(value){
+    return String(value||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"")
+      .toLowerCase().replace(/&/g," and ").replace(/[^\p{L}\p{N}]+/gu," ")
+      .replace(/\s+/g," ").trim();
+  },
   score(track,cand){
-    let s=0;
-    const title=cand.title.toLowerCase(),chan=(cand.channel||"").toLowerCase();
-    const orig=(track.title||"").toLowerCase(),artist=(track.artist||"").split(",")[0].trim().toLowerCase();
-    if(/-\s*topic$/.test(chan))s+=50;
-    if(chan.includes("vevo"))s+=40;
-    if(artist&&chan.includes(artist))s+=30;
-    if(artist&&title.includes(artist))s+=10;
-    if(orig&&title.includes(orig.replace(/\s*[-–(].*$/,"").trim()))s+=15;
-    if(/official audio|official music video|official video/.test(title))s+=12;
-    const bad=["live","cover","remix","sped up","slowed","8d","karaoke","instrumental","reaction","lyric video","lyrics","nightcore","mashup","tribute"];
-    for(const b of bad)if(title.includes(b)&&!orig.includes(b))s-=35;
+    const clean=s=>this.normalizeText(s)
+      .replace(/\b(official audio|official video|official music video|audio|lyrics?|visualizer|hd|4k|mv)\b/g," ")
+      .replace(/\s+/g," ").trim();
+    const title=clean(cand.title);
+    const target=clean(track.title);
+    const channel=this.normalizeText(cand.channel);
+    const artist=this.normalizeText((track.artist||"").split(",")[0].trim());
+    const stop=new Set(["the","a","an","and","of","to","in","on","for","with","from","official","audio","video","lyrics","lyric","topic","vevo"]);
+    const titleTokens=target.split(" ").filter(t=>t&&!stop.has(t));
+    const candidateTokens=new Set(title.split(" ").filter(t=>t&&!stop.has(t)));
+    const artistTokens=artist.split(" ").filter(t=>t&&!stop.has(t));
+    let score=0;
+    if(target&&title===target)score+=55;
+    else if(target&&title.includes(target))score+=43;
+    else if(titleTokens.length){
+      const overlap=titleTokens.filter(t=>candidateTokens.has(t)).length/titleTokens.length;
+      score+=Math.round(overlap*42);
+    }
+    if(artist){
+      if(channel===artist||channel.includes(artist)||artist.includes(channel))score+=34;
+      else if(artistTokens.length){
+        const channelTokens=new Set(channel.split(" ").filter(t=>t&&!stop.has(t)));
+        const channelOverlap=artistTokens.filter(t=>channelTokens.has(t)).length/artistTokens.length;
+        score+=Math.round(channelOverlap*28);
+      }
+      if(title.includes(artist))score+=18;
+      else if(artistTokens.length){
+        const artistHits=artistTokens.filter(t=>candidateTokens.has(t)).length;
+        if(artistHits)score+=Math.round(artistHits/artistTokens.length*12);
+      }
+    }
+    if(/-\s*topic$/i.test(cand.channel||""))score+=18;
+    if(/vevo/i.test(cand.channel||""))score+=12;
+    if(/\bofficial audio\b/i.test(cand.title||""))score+=8;
+    if(/\b(live|cover|karaoke|reaction|tribute|nightcore|mashup|sped up|slowed|8d)\b/i.test(cand.title||"")&&
+       !/\b(live|cover|karaoke|nightcore|mashup|sped up|slowed|8d)\b/i.test(track.title||""))score-=32;
+    if(/\b(remix|edit|rework)\b/i.test(cand.title||"")&&!/\b(remix|edit|rework)\b/i.test(track.title||""))score-=28;
+    if(/\binstrumental\b/i.test(cand.title||"")&&!/\binstrumental\b/i.test(track.title||""))score-=32;
     if(track.durationMs&&cand.seconds){
       const diff=Math.abs(cand.seconds-track.durationMs/1000);
-      if(diff<=5)s+=25;else if(diff<=15)s+=15;else if(diff<=30)s+=0;else if(diff>60)s-=40;else s-=15;
+      if(diff<=4)score+=24;
+      else if(diff<=8)score+=18;
+      else if(diff<=15)score+=10;
+      else if(diff>45)score-=35;
+      else if(diff>30)score-=16;
     }
-    return s;
+    return score;
   },
   async match(track,onRetry){
     const artist=(track.artist||"").split(",")[0].trim();
@@ -509,9 +576,8 @@ const YouTubeSource={
     const ranked=cands.map(c=>({...c,score:this.score(track,c)})).sort((a,b)=>b.score-a.score);
     return ranked.slice(0,8);
   },
-  /* Highest-bitrate AAC (audio/mp4) format iOS Safari can play.
-     Opus/webm is skipped: iOS cannot decode it. URLs expire, so the
-     cache is memory-only and never persisted. */
+  /* Select the best estimated-quality audio-only format supported by this browser.
+     Signed stream URLs are kept in a short-lived memory cache only. */
   _fmtCache:new Map(),
   pickAudioFormat(data){
     const candidates=(data.adaptiveFormats||[]).map(f=>{
@@ -543,7 +609,7 @@ const YouTubeSource={
     const path="/api/v1/videos/"+encodeURIComponent(videoId)+(local?"?local=true":"");
     const pending=this.raceApi(path,data=>{
       const format=this.pickAudioFormat(data);
-      if(!format)throw new Error("没有独立 AAC 音频流");
+      if(!format)throw new Error("没有设备支持的独立音频流");
       return format;
     },8000).then(format=>{
       this._fmtCache.set(key,{format,expiresAt:Date.now()+4*60*1000});
@@ -920,7 +986,7 @@ function syncLyric(cur){
 </script>
 <script>
 /* ============ UI ============ */
-let curView="home",curPlaylistId=null,searchTracks=[];
+let curView="home",curPlaylistId=null,searchTracks=[],searchSeq=0,searchController=null;
 const FAV_ID="__fav",RECENT_ID="__recent";
 function getPlaylist(id){
   if(id===FAV_ID)return{id:FAV_ID,name:"喜欢的歌曲",cover:"",tracks:S.favorites,fav:true};
@@ -1094,6 +1160,7 @@ function moveQueue(i,dir){
   [queue[i],queue[j]]=[queue[j],queue[i]];
   if(qIndex===i)qIndex=j;else if(qIndex===j)qIndex=i;
   playedSet=new Set([...playedSet].map(x=>x===i?j:x===j?i:x));
+  history=history.map(x=>x===i?j:x===j?i:x);
   renderQueue();saveLast();
 }
 /* bottom sheet */
@@ -1110,14 +1177,17 @@ function openTrackMenu(track,ctx,index){
     {label:isFav(track)?"取消收藏":"收藏到喜欢的歌曲",fn:()=>toggleFav(track)},
     {label:"下一首播放",fn:()=>{
       if(!queue.length){startQueue([track],0,"单曲");return}
-      queue.splice(qIndex+1,0,track);renderQueue();toast("已加入下一首")}},
+      queue.splice(qIndex+1,0,track);renderQueue();saveLast();toast("已加入下一首")}},
     {label:"换一个版本",fn:async()=>{
       if(currentTrack&&trackKey(currentTrack)===trackKey(track)){changeVersion();return}
       const key=trackKey(track);
       busy("匹配版本中…");
       try{
-        if(!S.match[key])await resolveTrack(track);
-        const c=S.match[key];c.idx=((c.idx||0)+1)%c.candidates.length;save();
+        if(!S.match[key]||!Array.isArray(S.match[key].candidates)||!S.match[key].candidates.length)
+          await resolveTrack(track);
+        const c=S.match[key];
+        if(!c||!c.candidates||!c.candidates.length)throw new Error("没有其他可选版本");
+        c.idx=((c.idx||0)+1)%c.candidates.length;save();
         toast("已换版本："+(c.candidates[c.idx].channel||"").slice(0,30));
       }catch(e){toast("没匹配到版本")}finally{busy(null)}}},
     {label:"添加到歌单…",fn:()=>addToPlaylistMenu(track)},
@@ -1137,26 +1207,32 @@ function addToPlaylistMenu(track){
 /* search */
 async function doSearch(q){
   q=(q||"").trim();if(!q)return;
+  if(searchController)searchController.abort();
+  searchController=new AbortController();
+  const controller=searchController,seq=++searchSeq;
   showView("search");$("#search-q").value=q;
-  $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">搜索中…（代理慢的话要等一会儿）</p>';
+  $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在搜索并筛选匹配结果…</p>';
   try{
     const vids=await YouTubeSource.search(q+" official audio",
-      n=>{$("#search-results").innerHTML=`<p class="sub" style="padding:14px 4px">搜索重试中（${n}）…</p>`});
+      ()=>{if(seq===searchSeq)$("#search-results").innerHTML=
+        '<p class="sub" style="padding:14px 4px">正在切换备用搜索源…</p>'},
+      {signal:controller.signal});
+    if(seq!==searchSeq||controller.signal.aborted)return;
     searchTracks=vids.map(v=>{
       let title=v.title.replace(/\s*[([](official|lyrics?|audio|video|music video|visualizer|hd|4k|mv)[^)\]]*[)\]]/gi,"").trim();
       let artist=(v.channel||"").replace(/\s*-\s*Topic$/i,"").replace(/VEVO$/i,"").trim();
       const dash=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
       if(dash){artist=dash[1].trim();title=dash[2].trim()}
       return{title,artist,durationMs:v.seconds*1000,videoId:v.videoId,
-        cover:`https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`};
+        cover:"https://i.ytimg.com/vi/"+encodeURIComponent(v.videoId)+"/hqdefault.jpg"};
     });
     $("#search-results").innerHTML=searchTracks.length
       ?searchTracks.map((t,i)=>trackRow(t,i,"search")).join("")
       :'<div class="empty"><div class="big">没搜到</div><p>换个关键词试试。</p></div>';
     bindTrackRows($("#search-results"),searchTracks,"搜索");
   }catch(e){
-    $("#search-results").innerHTML=`<div class="empty"><div class="big">搜索失败</div>
-      <p>代理暂时不通，稍等几秒再搜一次。<br>（${esc(e.message)}）</p></div>`;
+    if(seq!==searchSeq||controller.signal.aborted)return;
+    $("#search-results").innerHTML='<div class="empty"><div class="big">搜索失败</div><p>当前搜索源暂时不可用，请稍后重试。<br>（'+esc(e.message)+'）</p></div>';
   }
 }
 /* import */
