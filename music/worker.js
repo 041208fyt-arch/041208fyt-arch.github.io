@@ -17,11 +17,14 @@
  * Auth: header `X-Music-Key` must match env secret MUSIC_KEY.
  * This is obfuscation, not real security: the key ships in the public
  * site's JS. It only stops casual scraping / random abuse. CORS is
- * restricted to the GitHub Pages origin (+ localhost for testing) and a
+ * restricted to the GitHub Pages and Cloudflare Pages origins (+ localhost for testing) and a
  * best-effort per-IP rate limit runs in memory (per isolate).
  */
 
-const ALLOWED_ORIGINS = new Set(["https://041208fyt-arch.github.io"]);
+const ALLOWED_ORIGINS = new Set([
+  "https://041208fyt-arch.github.io",
+  "https://my-music-2kl.pages.dev",
+]);
 const FALLBACK_INSTANCES = ["https://yt.chocolatemoo53.com"];
 const INSTANCE_LIST_URL = "https://api.invidious.io/instances.json";
 const INSTANCE_TTL_MS = 5 * 60 * 1000;
