@@ -819,23 +819,33 @@ const YouTubeSource={
     }).filter(Boolean).sort((a,b)=>b.qualityScore-a.qualityScore||b.bitrate-a.bitrate||b.sampleRate-a.sampleRate);
     return candidates[0]||null;
   },
-  async audioFormat(videoId,{local=false}={}){
+  async audioFormat(videoId,{local=false,signal=null}={}){
     const key=videoId+(local?"|local":"");
     const cached=this._fmtCache.get(key);
     if(cached&&cached.expiresAt>Date.now())return cached.format;
     if(cached)this._fmtCache.delete(key);
-    if(this._fmtPending.has(key))return this._fmtPending.get(key);
+    const existing=this._fmtPending.get(key);
+    if(existing){
+      if(existing.controller&&existing.controller.signal.aborted||existing.settled)
+        this._fmtPending.delete(key);
+      else return waitForMatch(existing,signal);
+    }
+    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     const path="/api/v1/videos/"+encodeURIComponent(videoId)+(local?"?local=true":"");
-    const pending=this.raceApi(path,data=>{
+    const entry={promise:null,controller:new AbortController(),waiters:0,settled:false};
+    entry.promise=this.raceApi(path,data=>{
       const format=this.pickAudioFormat(data);
       if(!format)throw new Error("没有设备支持的独立音频流");
       return format;
-    },5000).then(format=>{
+    },5000,entry.controller.signal).then(format=>{
       this._fmtCache.set(key,{format,expiresAt:Date.now()+4*60*1000});
       return format;
-    }).finally(()=>this._fmtPending.delete(key));
-    this._fmtPending.set(key,pending);
-    return pending;
+    }).finally(()=>{
+      entry.settled=true;
+      if(this._fmtPending.get(key)===entry)this._fmtPending.delete(key);
+    });
+    this._fmtPending.set(key,entry);
+    return waitForMatch(entry,signal);
   }
 };
 
@@ -1580,7 +1590,7 @@ async function resolveAhead(index,seq){
     try{
       const videoId=await resolveTrack(track,{silent:true,signal:controller.signal});
       if(!videoId||controller.signal.aborted||seq!==aheadSeq)return;
-      const fmt=await YouTubeSource.audioFormat(videoId);
+      const fmt=await YouTubeSource.audioFormat(videoId,{signal:controller.signal});
       if(controller.signal.aborted||seq!==aheadSeq)return;
       let urlExpiry=Number(fmt.expiresAt)||0;
       if(!urlExpiry){
