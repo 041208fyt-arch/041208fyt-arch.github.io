@@ -246,6 +246,12 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
         <button class="btn btn-outline" id="nd-test">测试连接</button>
       </div>
       <p class="help" id="nd-status">未配置。此音源不会影响现有 YouTube 搜索与播放。</p>
+      <div class="divider" style="height:1px;background:#383838;margin:14px 0"></div>
+      <b style="font-size:14px">Audius 开放音乐目录</b>
+      <p class="help" style="margin:5px 0 8px">可搜索独立音乐人主动发布的开放曲目。API Key 可选；不要填写 Bearer Token。</p>
+      <input class="pill-input" id="audius-key" placeholder="Audius API Key（可选）" autocomplete="off">
+      <div class="import-row"><button class="btn btn-dark" id="audius-save">保存 Audius 设置</button></div>
+      <p class="help" id="audius-status">无需会员；曲库以独立音乐与开放授权作品为主，不等于主流商业曲库。</p>
     </div>
     <div id="home-recent"></div>
     <h2 class="sec">我的歌单</h2>
@@ -367,6 +373,7 @@ S.shuffle=!!S.shuffle;
 S.repeat=["off","all","one"].includes(S.repeat)?S.repeat:"off";
 S.volume=Math.max(0,Math.min(100,Number.isFinite(Number(S.volume))?Number(S.volume):80));
 S.sourceSettings=S.sourceSettings&&typeof S.sourceSettings==="object"?S.sourceSettings:{};
+S.audiusSettings=S.audiusSettings&&typeof S.audiusSettings==="object"?S.audiusSettings:{};
 if(!S.last||!Array.isArray(S.last.queue))S.last=null;
 function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 const isFav=t=>S.favorites.some(f=>trackKey(f)===trackKey(t));
@@ -377,10 +384,10 @@ function toggleFav(t){const k=trackKey(t);
 
 /* ============ source adapters (plugin-style, built-in only) ============ */
 const Net={
-  async fetchTimeout(url,ms=12000,{signal}={}){
+  async fetchTimeout(url,ms=12000,{signal,headers={}}={}){
     const c=new AbortController(),id=setTimeout(()=>c.abort(),ms),abort=()=>c.abort();
     if(signal){if(signal.aborted)c.abort();else signal.addEventListener("abort",abort,{once:true})}
-    try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw new Error("HTTP "+r.status);return await r.text()}
+    try{const r=await fetch(url,{signal:c.signal,headers});if(!r.ok)throw new Error("HTTP "+r.status);return await r.text()}
     finally{clearTimeout(id);if(signal)signal.removeEventListener("abort",abort)}
   },
   async viaProxy(url,{validate=null,onRetry=null,signal=null,timeoutMs=12000,rounds=2,parallel=2}={}){
@@ -773,6 +780,38 @@ MusicSources.register({
   enabled:()=>NavidromeSource.configured(),
   search:query=>NavidromeSource.search(query)
 });
+const AudiusSource={
+  id:"audius",name:"Audius 开放音乐",
+  enabled:()=>true,
+  async request(path,timeout=6500){
+    const key=String(S.audiusSettings?.apiKey||"").trim();
+    const headers=key?{"x-api-key":key}:{};
+    const raw=await Net.fetchTimeout("https://api.audius.co/v1"+path,timeout,{headers});
+    let payload;
+    try{payload=JSON.parse(raw)}catch(e){throw new Error("Audius 返回数据格式异常")}
+    if(payload.error)throw new Error(payload.error||"Audius 请求失败");
+    return payload.data;
+  },
+  async search(query){
+    const data=await this.request("/tracks/search?query="+encodeURIComponent(query)+"&limit=20");
+    if(!Array.isArray(data))throw new Error("Audius 搜索结果格式异常");
+    return data.filter(t=>t&&t.id&&t.title&&t.is_streamable!==false).map(t=>{
+      const artwork=t.artwork||{};
+      const cover=artwork["480x480"]||artwork["150x150"]||artwork["1000x1000"]||"";
+      const id=String(t.id);
+      return{
+        uri:"audius:"+id,id,providerId:"audius",sourceLabel:"Audius",
+        title:t.title,artist:t.user?.name||t.user?.handle||"独立音乐人",
+        album:t.playlist_name||"",durationMs:Number(t.duration||0)*1000,
+        cover,streamUrl:"https://api.audius.co/v1/tracks/"+encodeURIComponent(id)+"/stream",
+        suffix:"mp3",bitRate:0,isOpenCatalog:true,
+        license:t.license||"",permalink:t.permalink||""
+      };
+    });
+  }
+};
+
+MusicSources.register(AudiusSource);
 
 const LyricsSource={
   async get(track){
@@ -1703,6 +1742,14 @@ function init(){
   $("#import-url").addEventListener("keydown",e=>{if(e.key==="Enter")doImport()});
   $("#nd-url").value=S.sourceSettings.baseUrl||"";
   $("#nd-key").value=S.sourceSettings.apiKey||"";
+  $("#audius-key").value=S.audiusSettings.apiKey||"";
+  $("#audius-status").textContent=S.audiusSettings.apiKey?"Audius API Key 已保存在当前设备。":"开放目录已启用；可不填写 API Key 使用较低速率的公开读取。";
+  $("#audius-save").onclick=()=>{
+    S.audiusSettings={apiKey:$("#audius-key").value.trim()};
+    save();
+    $("#audius-status").textContent=S.audiusSettings.apiKey?"Audius API Key 已保存在当前设备。":"已清除 API Key，继续使用公开读取。";
+    toast("Audius 设置已保存");
+  };
   $("#nd-status").textContent=NavidromeSource.configured()?"已配置 Navidrome / OpenSubsonic。":"未配置。";
   $("#nd-save").onclick=()=>{
     S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\/+$/,""),apiKey:$("#nd-key").value.trim()};
