@@ -2032,7 +2032,7 @@ async function playAt(index,{fromHistory=false}={}){
           if(/clean|消音|censored|radio edit|伴奏|instrumental|karaoke|cover|翻唱|live|现场|remix|sped|slowed|nightcore|抖音|片段/.test(raw))sc-=60;
           return sc};
         mapped.sort((x,y)=>score(y)-score(x));window.__mmMapped=mapped;
-        choice=mapped[0]&&score(mapped[0])>=40?mapped[0]:null;
+        choice=mapped[0]&&score(mapped[0])>=20?mapped[0]:null;
         if(choice){S.match[trackKey(currentTrack)]=S.match[trackKey(currentTrack)]||{candidates:[],idx:0};
           S.match[trackKey(currentTrack)].pluginChoice=choice;save()}
       }
