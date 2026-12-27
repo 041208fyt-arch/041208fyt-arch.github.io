@@ -164,11 +164,14 @@ async function getInstances(deadline) {
       instanceCache.promise = null;
     });
   }
-  // Use the known list immediately. Discovery continues in the isolate while
-  // the actual media lookup runs; do not make first playback wait 1.5 seconds
-  // just to learn which additional mirrors exist.
+  // Give instance discovery a short head start, but cap the cold-start
+  // penalty at 250 ms. If it is slower, use the known fallback list now.
   const known = instanceCache.list || FALLBACK_INSTANCES;
-  return sortByLatency(known);
+  const discovered = await Promise.race([
+    instanceCache.promise,
+    new Promise((resolve) => setTimeout(() => resolve(known), 250)),
+  ]);
+  return sortByLatency(discovered && discovered.length ? discovered : known);
 }
 
 /**
