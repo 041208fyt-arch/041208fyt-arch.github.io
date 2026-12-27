@@ -2506,7 +2506,7 @@ async function ensureSeedTracks(p){
   seedTrackPending.set(key,pending);
   try{return await pending}finally{if(seedTrackPending.get(key)===pending)seedTrackPending.delete(key)}
 }
-async function openPlaylist(id){{const _p=S.playlists.find(x=>x.id===id);if(_p){_p.lastPlayed=Date.now();save()}}
+async function openPlaylist(id){const _p=S.playlists.find(x=>x.id===id);if(_p){_p.lastPlayed=Date.now();save()}{const _p=S.playlists.find(x=>x.id===id);if(_p){_p.lastPlayed=Date.now();save()}}
   const p=getPlaylist(id);if(!p)return;
   curPlaylistId=id;
   const seq=++playlistOpenSeq;
