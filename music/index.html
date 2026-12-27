@@ -2036,6 +2036,7 @@ async function playAt(index,{fromHistory=false}={}){
       startAudio(fmt,currentVideoId,0);
     }catch(e){
       if(seq!==matchSeq||matchController.signal.aborted)return;
+      toast("网易云失败："+String(e&&e.message||e).slice(0,60));
       try{const vid=await resolveTrack(currentTrack,{signal:matchController.signal});
         if(seq===matchSeq&&!matchController.signal.aborted)playVideoId(vid);
       }catch(e2){setTrackLoading(false);toast("音源匹配失败，自动跳过");setTimeout(()=>nextTrack(true),700)}
