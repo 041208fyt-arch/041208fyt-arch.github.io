@@ -446,11 +446,14 @@ const YouTubeSource={
     return out;
   },
   _instances:null,
+  _instancesAt:0,
   _instancePromise:null,
   _matchPending:new Map(),
   _fmtPending:new Map(),
   async instances(){
-    if(this._instances)return this._instances;
+    const now=Date.now();
+    const ttl=this._instances&&this._instances.length>1?5*60*1000:60*1000;
+    if(this._instances&&now-this._instancesAt<ttl)return this._instances;
     if(this._instancePromise)return this._instancePromise;
     const fallback=["https://yt.chocolatemoo53.com"];
     this._instancePromise=(async()=>{
@@ -464,8 +467,13 @@ const YouTubeSource={
         return [...new Set([...fallback,...list])].slice(0,8);
       }catch(e){return fallback}
     })();
-    this._instances=await this._instancePromise;
-    return this._instances;
+    try{
+      this._instances=await this._instancePromise;
+      this._instancesAt=Date.now();
+      return this._instances;
+    }finally{
+      this._instancePromise=null;
+    }
   },
   async raceApi(path,transform,timeout=8000,signal=null){
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
@@ -539,7 +547,7 @@ const YouTubeSource={
       score+=Math.round(overlap*42);
     }
     if(artist){
-      if(channel===artist||channel.includes(artist)||artist.includes(channel))score+=34;
+      if(channel&&(channel===artist||channel.includes(artist)||artist.includes(channel)))score+=34;
       else if(artistTokens.length){
         const channelTokens=new Set(channel.split(" ").filter(t=>t&&!stop.has(t)));
         const channelOverlap=artistTokens.filter(t=>channelTokens.has(t)).length/artistTokens.length;
@@ -568,12 +576,14 @@ const YouTubeSource={
     }
     return score;
   },
-  async match(track,onRetry){
+  async match(track,onRetry,{signal=null}={}){
     const artist=(track.artist||"").split(",")[0].trim();
-    const query=`${artist} - ${track.title} official audio`;
-    const cands=await this.search(query,onRetry);
+    const query=(artist?artist+" - ":"")+track.title+" official audio";
+    const cands=await this.search(query,onRetry,{signal});
     if(!cands.length)throw new Error("没找到可播放的版本");
-    const ranked=cands.map(c=>({...c,score:this.score(track,c)})).sort((a,b)=>b.score-a.score);
+    const ranked=cands.map(c=>({...c,score:this.score(track,c)}))
+      .sort((a,b)=>b.score-a.score||
+        (track.durationMs?Math.abs(a.seconds-track.durationMs/1000)-Math.abs(b.seconds-track.durationMs/1000):0));
     return ranked.slice(0,8);
   },
   /* Select the best estimated-quality audio-only format supported by this browser.
@@ -752,7 +762,7 @@ function unlockAudio(){
 }
 document.addEventListener("pointerdown",unlockAudio,{once:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
-let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0;
+let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
 let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="";
 
 let ytScriptLoading=false;
@@ -882,7 +892,7 @@ async function playVideoId(id,{startAt=0}={}){
   catch(e){if(seq!==playSeq)return;playViaIframe(id,startAt)}
 }
 
-async function resolveTrack(track,{forceNext=false,silent=false}={}){
+async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={}){
   const key=trackKey(track);
   if(track.videoId)return track.videoId;
   const cached=S.match[key];
@@ -892,9 +902,12 @@ async function resolveTrack(track,{forceNext=false,silent=false}={}){
   }
   if(YouTubeSource._matchPending.has(key))return YouTubeSource._matchPending.get(key);
   const pending=(async()=>{
-    if(!silent)busy("正在匹配音源…");
+    if(!silent)busy("正在匹配歌曲音源…");
     try{
-      const cands=await YouTubeSource.match(track,n=>{if(!silent)busy("匹配音源重试中（"+n+"）…")});
+      const cands=await YouTubeSource.match(track,n=>{
+        if(!silent)busy("匹配音源重试中（"+n+"）…");
+      },{signal});
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       S.match[key]={candidates:cands.map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
         idx:0,art:(S.match[key]||{}).art};
       save();return cands[0].videoId;
@@ -923,6 +936,9 @@ async function preloadNextTrack(){
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
+  if(activeMatchController)activeMatchController.abort();
+  const matchController=new AbortController();
+  activeMatchController=matchController;
   clearPlaybackWatchdog();pauseCurrent();playSeq++;playMode=null;currentVideoId=null;audioRetryPending=false;setPlayingUI(false);
   const seq=++matchSeq;
   qIndex=index;currentTrack=queue[index];setTrackLoading(true,"正在匹配歌曲音源…");
@@ -932,14 +948,16 @@ async function playAt(index,{fromHistory=false}={}){
   syncNowPlaying();renderQueue();highlightPlayingRows();saveLast();
   upgradeCover(currentTrack);
   try{
-    const vid=await resolveTrack(currentTrack);
-    if(seq!==matchSeq)return;
+    const vid=await resolveTrack(currentTrack,{signal:matchController.signal});
+    if(seq!==matchSeq||matchController.signal.aborted)return;
     playVideoId(vid);
     loadLyrics(currentTrack);
   }catch(e){
-    if(seq!==matchSeq)return;
+    if(seq!==matchSeq||matchController.signal.aborted)return;
     setTrackLoading(false);toast("歌曲音源匹配失败，自动跳过");
     setTimeout(()=>nextTrack(true),700);
+  }finally{
+    if(activeMatchController===matchController)activeMatchController=null;
   }
 }
 function startQueue(tracks,startIndex,from){
