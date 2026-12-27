@@ -731,6 +731,49 @@ const NavidromeSource={
   }
 };
 
+const MusicSources={
+  providers:[],
+  register(provider){
+    if(!provider||!provider.id||typeof provider.search!=="function")throw new Error("无效的音乐源适配器");
+    this.providers=this.providers.filter(p=>p.id!==provider.id);
+    this.providers.push(provider);
+    return provider;
+  },
+  get(id){return this.providers.find(p=>p.id===id)||null},
+  async search(query,options={}){
+    const active=this.providers.filter(p=>typeof p.enabled!=="function"||p.enabled());
+    const results=await Promise.allSettled(active.map(async provider=>{
+      const tracks=await provider.search(query,options);
+      return (tracks||[]).map(track=>({...track,providerId:track.providerId||provider.id,
+        sourceLabel:track.sourceLabel||provider.name||provider.id}));
+    }));
+    return{tracks:results.filter(r=>r.status==="fulfilled").flatMap(r=>r.value),
+      failures:results.filter(r=>r.status==="rejected").map(r=>r.reason)};
+  }
+};
+MusicSources.register({
+  id:"youtube",name:"YouTube / Invidious",
+  enabled:()=>true,
+  async search(query,{signal,onFallback}={}){
+    const vids=await YouTubeSource.search(query+" official audio",
+      onFallback?()=>onFallback("youtube"):null,{signal});
+    return vids.map(v=>{
+      let title=v.title.replace(/\s*[([](official|lyrics?|audio|video|music video|visualizer|hd|4k|mv)[^)\]]*[)\]]/gi,"").trim();
+      let artist=(v.channel||"").replace(/\s*-\s*Topic$/i,"").replace(/VEVO$/i,"").trim();
+      const dash=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+      if(dash){artist=dash[1].trim();title=dash[2].trim()}
+      return{title,artist,durationMs:v.seconds*1000,videoId:v.videoId,
+        providerId:"youtube",sourceLabel:"YouTube",
+        cover:"https://i.ytimg.com/vi/"+encodeURIComponent(v.videoId)+"/hqdefault.jpg"};
+    });
+  }
+});
+MusicSources.register({
+  id:"navidrome",name:"Navidrome / OpenSubsonic",
+  enabled:()=>NavidromeSource.configured(),
+  search:query=>NavidromeSource.search(query)
+});
+
 const LyricsSource={
   async get(track){
     const artist=(track.artist||"").split(",")[0].trim();
@@ -1359,7 +1402,7 @@ function trackRow(t,i,ctx){
   const playing=currentTrack&&trackKey(currentTrack)===trackKey(t);
   return `<div class="track ${playing?"playing":""}" data-ctx="${ctx}" data-i="${i}" data-key="${esc(trackKey(t))}">
     ${coverImg(t)}
-    <div class="meta"><div class="tt">${esc(t.title)}</div><div class="ta">${esc(t.artist||"未知歌手")}</div></div>
+    <div class="meta"><div class="tt">${esc(t.title)}</div><div class="ta">${esc(t.artist||"未知歌手")}${t.sourceLabel?" · "+esc(t.sourceLabel):""}</div></div>
     <span class="bars"><i></i><i></i><i></i></span>
     <span class="dur">${t.durationMs?fmtDur(t.durationMs):""}</span>
     <button class="more" data-more="${ctx}:${i}">···</button></div>`;
@@ -1600,32 +1643,23 @@ async function doSearch(q){
   const controller=searchController,seq=++searchSeq;
   showView("search");$("#search-q").value=q;
   $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在并行搜索可用音源…</p>';
-  const tasks=[
-    YouTubeSource.search(q+" official audio",
-      ()=>{if(seq===searchSeq)$("#search-results").innerHTML=
-        '<p class="sub" style="padding:14px 4px">正在切换 YouTube 备用节点…</p>'},
-      {signal:controller.signal}).then(vids=>vids.map(v=>{
-        let title=v.title.replace(/\s*[([](official|lyrics?|audio|video|music video|visualizer|hd|4k|mv)[^)\]]*[)\]]/gi,"").trim();
-        let artist=(v.channel||"").replace(/\s*-\s*Topic$/i,"").replace(/VEVO$/i,"").trim();
-        const dash=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-        if(dash){artist=dash[1].trim();title=dash[2].trim()}
-        return{title,artist,durationMs:v.seconds*1000,videoId:v.videoId,providerId:"youtube",sourceLabel:"YouTube",
-          cover:"https://i.ytimg.com/vi/"+encodeURIComponent(v.videoId)+"/hqdefault.jpg"};
-      })),
-  ];
-  if(NavidromeSource.configured())tasks.unshift(NavidromeSource.search(q));
-  const settled=await Promise.allSettled(tasks);
+  const result=await MusicSources.search(q,{
+    signal:controller.signal,
+    onFallback:()=>{if(seq===searchSeq)$("#search-results").innerHTML=
+      '<p class="sub" style="padding:14px 4px">正在切换 YouTube 备用节点…</p>'}
+  });
   if(seq!==searchSeq||controller.signal.aborted)return;
-  const good=settled.filter(x=>x.status==="fulfilled").flatMap(x=>x.value||[]);
-  searchTracks=good;
-  if(good.length){
-    const failed=settled.some(x=>x.status==="rejected");
-    $("#search-results").innerHTML=(failed?'<p class="sub" style="padding:4px 4px 10px">部分音源暂时不可用，已显示可用来源。</p>':"")+
+  searchTracks=result.tracks;
+  if(searchTracks.length){
+    $("#search-results").innerHTML=(result.failures.length?
+      '<p class="sub" style="padding:4px 4px 10px">部分音源暂时不可用，已显示可用来源。</p>':"")+
       searchTracks.map((t,i)=>trackRow(t,i,"search")).join("");
     bindTrackRows($("#search-results"),searchTracks,"搜索");
   }else{
-    const reason=settled.find(x=>x.status==="rejected")?.reason;
-    $("#search-results").innerHTML='<div class="empty"><div class="big">'+(NavidromeSource.configured()?"搜索源暂时不可用":"没搜到")+'</div><p>'+esc(reason?.message||"换个关键词试试。")+'</p></div>';
+    const reason=result.failures[0];
+    $("#search-results").innerHTML='<div class="empty"><div class="big">'+
+      (NavidromeSource.configured()?"搜索源暂时不可用":"没搜到")+
+      '</div><p>'+esc(reason?.message||"换个关键词试试。")+'</p></div>';
   }
 }
 /* import */
