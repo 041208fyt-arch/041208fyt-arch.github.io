@@ -1313,11 +1313,10 @@ function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=nu
   const previousBlobUrl=activeAudioBlobUrl;
   fmt={...fmt,url:streamUrl(fmt.url)};
   if(audioEl.src!==fmt.url){audioEl.src=fmt.url;try{audioEl.load()}catch(e){}}
-  if(String(fmt.url).startsWith("blob:"))activeAudioBlobUrl=fmt.url;
-  else if(previousBlobUrl&&previousBlobUrl!==fmt.url){
+  if(previousBlobUrl&&previousBlobUrl!==fmt.url){
     try{URL.revokeObjectURL(previousBlobUrl)}catch(e){}
-    activeAudioBlobUrl="";
   }
+  activeAudioBlobUrl=String(fmt.url).startsWith("blob:")?fmt.url:"";
   armPlaybackWatchdog("audio",id);
   audioEl.play().catch(err=>{
     if(!isCurrentAudioEvent())return;
