@@ -765,7 +765,7 @@ export default {
     if (request.headers.get("X-Music-Key") !== env.MUSIC_KEY && url.searchParams.get("k") !== env.MUSIC_KEY)
       return errorResponse(origin, 401, "unauthorized", "X-Music-Key 不正确");
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    if (rateLimited(ip))
+    if (url.pathname !== "/stream" && rateLimited(ip))
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
