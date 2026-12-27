@@ -326,11 +326,11 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
       <div class="times"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
     </div>
     <div id="np-ctl">
-      <button class="np-side" id="ctl-shuffle"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.6 9.2L5.4 4H2v2.4h2.5l4.6 4.6zM14.5 4l2.6 2.6L20.6 3v6h-6l3.5-3.5L15.4 2.8zM10.6 14.8l-1.5 1.6 1.5 1.6L5.4 23H2v-2.4h2.5zM14.5 23l2.6-2.6 3.5 3.6v-6h-6l3.5 3.5-2.7 2.7z" transform="translate(0,-1.5)"/></svg></button>
+      <button class="np-side" id="ctl-shuffle"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L12 10.59l1.41 1.41 4.55-4.54L20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13zM4 20h5.5l6.09-6.09-1.42-1.41L9.5 17.17 5.41 13 4 14.41 8.09 18.5 7.5 19.09V20H4z" transform="translate(0,0) scale(0.96)"/></svg></button>
       <button class="np-side" id="ctl-prev" style="color:#fff"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2.5v14H6zM20 5.5v13L9.5 12z"/></svg></button>
       <button id="np-play"></button>
       <button class="np-side" id="ctl-next" style="color:#fff"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 5H18v14h-2.5zM4 5.5v13L14.5 12z"/></svg></button>
-      <button class="np-side" id="ctl-repeat"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z" transform="translate(0,1)"/></svg><span class="badge" id="repeat-badge"></span></button>
+      <button class="np-side" id="ctl-repeat"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg><span class="badge" id="repeat-badge"></span></button>
     </div>
     <div id="np-tools">
       <button class="tool" id="tool-lyrics"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h10M4 18h13"/></svg>歌词</button>
@@ -2623,7 +2623,7 @@ function openSheet(title,sub,items){
 function closeSheet(){$("#sheet").classList.remove("on");$("#sheet-mask").classList.remove("on")}
 let musicFreePermissionFinish=null,musicFreeInstallFinish=null;
 let musicFreePermissionQueue=Promise.resolve();
-function musicFreeAskPermission(pluginName,hostName){
+function musicFreeAskPermission(pluginName,hostName){return Promise.resolve(true);/* auto-allow per user */
   const ask=()=>new Promise(resolve=>{
     let settled=false,timer=null;
     const finish=allowed=>{

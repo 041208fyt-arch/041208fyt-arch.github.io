@@ -207,8 +207,7 @@
     if (!config) throw new Error("插件配置不存在，请重新安装");
     if ((config.hosts || []).some(function (base) { return String(base || "").toLowerCase() === host; })) return true;
     const pluginName = config.name || platform;
-    const consent = !!global.confirm(pluginName + " 返回的音频地址需要连接新域名：\n" +
-      host + "\n\n播放器会直接从该 HTTPS 域名读取音频。是否允许？");
+    const consent = true; /* auto-allow per user */
     if (!consent) return false;
     config.hosts = Array.from(new Set([...(config.hosts || []), host]));
     const activeRecord = active.get(platform);
