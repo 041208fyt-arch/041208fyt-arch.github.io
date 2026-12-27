@@ -1825,7 +1825,7 @@ function bindTrackRows(container,tracks,from){
 }
 function playlistCard(p){
   const cover=p.fav?`<div class="nocover fav-cover"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 20.5S3.5 15.4 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 5.8-8.5 10.9-8.5 10.9z"/></svg></div>`
-    :coverImg(p);
+    :coverImg(p.cover?p:(p.tracks&&p.tracks[0])||p);
   return `<button class="pl-card" data-pl="${p.id}">${cover}
     <div class="t">${esc(p.name)}</div><div class="s">${p.tracks.length} 首</div></button>`;
 }
@@ -1856,7 +1856,7 @@ function openPlaylist(id){
     <div class="pl-head" style="--plgrad:${grad}">
       <button class="back-btn" id="pl-back">‹</button>
       ${p.fav?`<div class="nocover fav-cover"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 20.5S3.5 15.4 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 5.8-8.5 10.9-8.5 10.9z"/></svg></div>`
-        :coverImg(p,"cover")}
+         :coverImg(p.cover?p:(p.tracks&&p.tracks[0])||p,"cover")}
       <h1>${esc(p.name)}</h1>
       <div class="sub">${p.tracks.length} 首${totalTxt}${p.source==="spotify"&&p.tracks.length>=100?" · Spotify 公开页最多读到前100首":""}</div>
       <div class="pl-actions">
@@ -2285,14 +2285,14 @@ function init(){
     loadLyrics(currentTrack);
   }
   /* Spotify full sync seed (pulled via connected account, no 100 cap) */
-  fetch("my-playlists.json?v=3").then(r=>r.ok?r.json():[]).then(list=>{
+  fetch("my-playlists.json?v=4").then(r=>r.ok?r.json():[]).then(list=>{
     if(!Array.isArray(list)||!list.length)return;
     let changed=false;
     for(const sp of list){
       const tracks=(sp.tracks||[]).map(t=>({title:t.title,artist:t.artist,durationMs:(t.duration||0)*1000,cover:t.cover||""}));
       const exist=S.playlists.find(x=>x.name===sp.name);
       if(exist){if(exist.tracks.length!==tracks.length||exist.tracks.some((t,i)=>tracks[i]&&tracks[i].cover&&!t.cover)){exist.tracks=tracks;exist.synced=true;changed=true}}
-      else{S.playlists.push({id:"sync-"+sp.name,name:sp.name,cover:"",tracks,synced:true});changed=true}
+      else{S.playlists.push({id:"sync-"+sp.name,name:sp.name,cover:(tracks[0]&&tracks[0].cover)||"",tracks,synced:true});changed=true}
     }
     if(changed){save();renderPlaylists();toast("Spotify 歌单已同步")}
   }).catch(()=>{});
