@@ -1919,12 +1919,11 @@ async function resolveAhead(index,seq){
 async function prematchNextNetease(){
   try{
     if(localStorage.getItem("mm-src-pri2")==="yt")return;
-    const nt=plannedNextTrack&&plannedNextTrack();
+    const _ni=planAheadIndices(1)[0];const nt=_ni!=null?queue[_ni]:(queue[qIndex+1]||null);
     if(!nt)return;
     const key=trackKey(nt);
     if(S.match[key]&&S.match[key].pluginChoice)return;
-    const rec=(S.musicFreePlugins||[]).find(r=>r.enabled!==false);
-    if(!rec)return;
+    const rec=getNetEasePlugin();if(!rec)return;
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
       [(nt.title||"")+" "+(nt.artist||""),1,"music"],{timeoutMs:15000});
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
@@ -1944,7 +1943,7 @@ async function prematchNextNetease(){
     }
   }catch(e){}
 }
-function preloadNextTrack(){prematchNextNetease();
+function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
   /* YouTube-specific next-track preloading is intentionally disabled:
      NetEase plugin playback resolves and streams its own media URLs. */
   plannedAhead=[];plannedNextIndex=-1;
