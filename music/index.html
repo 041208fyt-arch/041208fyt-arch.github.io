@@ -521,7 +521,7 @@ const YouTubeSource={
       const family=/opus/.test(codecText)?"opus":/vorbis/.test(codecText)?"vorbis":/mp4a|aac/.test(codecText+" "+rawType)?"aac":/mp3/.test(codecText+" "+rawType)?"mp3":"";
       if(!family||rawType.startsWith("video/"))return null;
       const inferredContainer=container||(rawType.includes("webm")?"webm":rawType.includes("ogg")?"ogg":rawType.includes("mp4")?"mp4":"");
-      const mime=rawType||(inferredContainer==="webm"?'audio/webm; codecs="opus"':inferredContainer==="ogg"?'audio/ogg; codecs="opus"':family==="aac"?'audio/mp4; codecs="mp4a.40.2"':"");
+      const mime=rawType||(inferredContainer==="webm"?'audio/webm; codecs="opus"':inferredContainer==="ogg"?'audio/ogg; codecs="'+(family==="vorbis"?"vorbis":"opus")+'"':family==="aac"?'audio/mp4; codecs="mp4a.40.2"':"");
       if(!mime||!mime.startsWith("audio/"))return null;
       let support="";try{support=audioEl&&typeof audioEl.canPlayType==="function"?audioEl.canPlayType(mime):""}catch(e){}
       if(!support)return null;
@@ -695,9 +695,9 @@ function createPlayer(){
     }});
 }
 let pendingVideo=null;
-/* Audio-first: AAC direct stream via <audio> (best quality + iOS
-   lock-screen). Falls back to the YT iframe at hd1080. In MV mode the
-   video is visible, so play through the iframe. */
+/* Audio-first: choose the highest estimated-quality audio stream that
+   this browser reports as playable (Opus/Vorbis/AAC), then fall back
+   to the YouTube iframe. In MV mode, play the visible video instead. */
 async function playVideoId(id,{startAt=0}={}){
   currentVideoId=id;const seq=++playSeq;delete audioEl.dataset.localTried;
   setTrackLoading(true,"正在选择设备支持的最佳音质…");
