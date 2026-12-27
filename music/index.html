@@ -2285,7 +2285,7 @@ function init(){
     loadLyrics(currentTrack);
   }
   /* Spotify full sync seed (pulled via connected account, no 100 cap) */
-  fetch("my-playlists.json?v=2").then(r=>r.ok?r.json():[]).then(list=>{
+  fetch("my-playlists.json?v=3").then(r=>r.ok?r.json():[]).then(list=>{
     if(!Array.isArray(list)||!list.length)return;
     let changed=false;
     for(const sp of list){
