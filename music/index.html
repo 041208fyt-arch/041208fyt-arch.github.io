@@ -1879,6 +1879,13 @@ function init(){
   };
   registerSavedMusicFreePlugins();
   renderMusicFreePluginList();
+  window.addEventListener("musicfree-plugin-host-granted",event=>{
+    const detail=event.detail||{};
+    const record=S.musicFreePlugins.find(item=>item.platform===detail.platform);
+    if(record&&detail.host&&!record.hosts.includes(detail.host)){
+      record.hosts.push(detail.host);save();renderMusicFreePluginList();
+    }
+  });
   $("#mf-plugin-add").onclick=async()=>{
     const button=$("#mf-plugin-add"),status=$("#mf-plugin-status");
     const url=$("#mf-plugin-url").value.trim();
