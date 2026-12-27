@@ -27,13 +27,20 @@ const INSTANCE_TTL_MS = 5 * 60 * 1000;
 const INSTANCE_TIMEOUT_MS = 4000; // per instance, per spec
 const RESOLVE_DEADLINE_MS = 12000;
 const SEARCH_DEADLINE_MS = 9000;
+const FORMATS_DEADLINE_MS = 8500;
 const PLAYLIST_DEADLINE_MS = 9000;
 const RATE_LIMIT_PER_MIN = 90;
+const RESOLVE_CACHE_TTL_SECONDS = 120;
+const SEARCH_CACHE_TTL_SECONDS = 300;
+const FORMATS_CACHE_TTL_SECONDS = 120;
+const PLAYLIST_CACHE_TTL_SECONDS = 900;
+const CACHE_KEY_VERSION = "v2";
 
 /* ---------------- in-memory state (per isolate, best effort) ------------ */
 let instanceCache = { list: null, at: 0, promise: null };
 const instanceLatency = new Map(); // base -> {lat, ok, fail, at}
 const rateBuckets = new Map(); // ip -> {count, resetAt}
+const inFlightCache = new Map(); // canonical key -> shared result while a cache fill is running
 
 /* ---------------- small helpers ----------------------------------------- */
 function isAllowedOrigin(origin) {
@@ -156,14 +163,11 @@ async function getInstances(deadline) {
       instanceCache.promise = null;
     });
   }
-  // Don't let discovery eat the whole deadline: race it against a short wait
-  // and fall back to what we already know.
+  // Use the known list immediately. Discovery continues in the isolate while
+  // the actual media lookup runs; do not make first playback wait 1.5 seconds
+  // just to learn which additional mirrors exist.
   const known = instanceCache.list || FALLBACK_INSTANCES;
-  const discovered = await Promise.race([
-    instanceCache.promise,
-    new Promise((resolve) => setTimeout(() => resolve(known), 1500)),
-  ]);
-  return sortByLatency(discovered && discovered.length ? discovered : known);
+  return sortByLatency(known);
 }
 
 /**
@@ -199,14 +203,34 @@ async function raceInstances(path, transform, deadline) {
       clearTimeout(timer);
     }
   };
+  let backupTimer = null;
+  let backupStarted = false;
   try {
-    return await Promise.any(bases.map(attempt));
+    const primary = attempt(bases[0]);
+    if (bases.length === 1) return await primary;
+
+    const backups = new Promise((resolve, reject) => {
+      const startBackups = () => {
+        if (backupStarted) return;
+        backupStarted = true;
+        if (backupTimer) clearTimeout(backupTimer);
+        const rest = bases.slice(1);
+        Promise.any(rest.map(attempt)).then(resolve, reject);
+      };
+      // Hedge instead of fanning out to four mirrors at once. A slow or
+      // failing preferred host gets backups quickly; a fast host stays cheap.
+      backupTimer = setTimeout(startBackups, 280);
+      primary.catch(startBackups);
+    });
+
+    return await Promise.any([primary, backups]);
   } catch (e) {
     const first = e && e.errors && e.errors.length ? e.errors[0] : e;
     throw Object.assign(new Error("音源实例全部失败：" + (first?.message || first)), {
       code: "instances_failed",
     });
   } finally {
+    if (backupTimer) clearTimeout(backupTimer);
     settled = true;
     controllers.forEach((c) => c.abort());
   }
@@ -345,6 +369,13 @@ function pickFormats(data) {
       const bitrate = Number(f.bitrate || f.averageBitrate) || 0;
       const efficiency = family === "opus" ? 1.32 : family === "vorbis" ? 1.16 : family === "aac" ? 1 : 0.86;
       const kbps = Math.round(bitrate / 1000);
+      let expiresAt = 0;
+      try {
+        const expirySeconds = Number(new URL(f.url).searchParams.get("expire")) || 0;
+        if (expirySeconds > 0) expiresAt = expirySeconds * 1000;
+      } catch {
+        // Some providers use opaque URLs without an explicit expiry field.
+      }
       return {
         url: f.url,
         itag: String(f.itag || ""),
@@ -355,6 +386,7 @@ function pickFormats(data) {
         label: family.toUpperCase() + (kbps ? " " + kbps + "kbps" : ""),
         qualityScore: bitrate * efficiency,
         sampleRate: Number(f.audioSampleRate) || 0,
+        expiresAt,
       };
     })
     .filter(Boolean)
@@ -470,29 +502,112 @@ function parseSpotifyEmbed(html, type, id) {
 }
 
 /* ---------------- cache -------------------------------------------------- */
-function cacheKeyFor(url) {
-  const u = new URL(url);
-  u.searchParams.sort();
-  return new Request(u.toString(), { method: "GET" });
+function normalizedCacheText(value) {
+  return String(value || "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
-async function withCache(ctx, request, ttlSeconds, producer) {
+function cacheKeyFor(request) {
+  const source = new URL(request.url);
+  const params = new URLSearchParams();
+
+  // Canonicalize equivalent requests so case/spacing/query order do not
+  // fragment the edge cache. Spotify IDs remain case-sensitive.
+  if (source.pathname === "/resolve") {
+    params.set("title", normalizedCacheText(source.searchParams.get("title")));
+    params.set("artist", normalizedCacheText(source.searchParams.get("artist")));
+    const duration = Math.round(Number(source.searchParams.get("duration")) || 0);
+    if (duration > 0) params.set("duration", String(duration));
+  } else if (source.pathname === "/search") {
+    params.set("q", normalizedCacheText(source.searchParams.get("q")));
+  } else if (source.pathname === "/formats") {
+    params.set("videoId", String(source.searchParams.get("videoId") || "").trim());
+  } else if (source.pathname === "/playlist") {
+    params.set("id", String(source.searchParams.get("id") || "").trim());
+    params.set("type", String(source.searchParams.get("type") || "playlist").trim().toLowerCase());
+  } else {
+    for (const [key, value] of source.searchParams) params.append(key, value);
+  }
+  params.sort();
+  return new Request(
+    source.origin + "/__music_cache/" + CACHE_KEY_VERSION + source.pathname + "?" + params.toString(),
+    { method: "GET" }
+  );
+}
+
+function cachedJsonResponse(origin, record, cacheState) {
+  return jsonResponse(origin, record.status, record.body, {
+    // The Cache API stores a CORS-neutral JSON body. Build CORS headers afresh
+    // for the requesting origin to avoid replaying another origin's headers.
+    "Cache-Control": "no-store",
+    "X-Resolver-Cache": cacheState,
+  });
+}
+
+async function withCache(ctx, origin, request, ttlSeconds, producer) {
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const key = cacheKeyFor(request.url);
-  if (cache) {
-    const hit = await cache.match(key);
-    if (hit) return hit;
+  const key = cacheKeyFor(request);
+  const keyId = key.url;
+
+  let shared = inFlightCache.get(keyId);
+  let coalesced = !!shared;
+  if (!shared) {
+    shared = (async () => {
+      if (cache) {
+        try {
+          const hit = await cache.match(key);
+          if (hit) {
+            return { status: hit.status, body: await hit.json(), cacheHit: true, storeTask: null };
+          }
+        } catch {
+          // A malformed/old cache entry is treated as a miss.
+        }
+      }
+
+      const response = await producer();
+      let body;
+      try {
+        body = await response.clone().json();
+      } catch {
+        body = { ok: false, error: { code: "invalid_json", message: "上游返回了无效 JSON" } };
+      }
+
+      let storeTask = null;
+      if (cache && response.ok) {
+        // Store only the JSON payload, never Access-Control-Allow-Origin.
+        // TTLs are intentionally short for signed Googlevideo stream URLs.
+        const stored = new Response(JSON.stringify(body), {
+          status: response.status,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=" + ttlSeconds,
+          },
+        });
+        storeTask = cache.put(key, stored).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(storeTask);
+        else await storeTask;
+      }
+      return { status: response.status, body, cacheHit: false, storeTask };
+    })();
+    inFlightCache.set(keyId, shared);
   }
-  const response = await producer();
-  if (cache && response.ok) {
-    const toStore = response.clone();
-    const headers = new Headers(toStore.headers);
-    headers.set("Cache-Control", "public, max-age=" + ttlSeconds);
-    const stored = new Response(toStore.body, { status: toStore.status, headers });
-    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(cache.put(key, stored));
-    else await cache.put(key, stored).catch(() => {});
+
+  try {
+    const record = await shared;
+    if (record.storeTask) {
+      // Keep the in-flight entry available until the cache write completes,
+      // so concurrent misses in the same isolate do not start a second crawl.
+      record.storeTask.finally(() => {
+        if (inFlightCache.get(keyId) === shared) inFlightCache.delete(keyId);
+      });
+    } else if (inFlightCache.get(keyId) === shared) {
+      inFlightCache.delete(keyId);
+    }
+    const state = record.cacheHit ? "HIT" : coalesced ? "COALESCED" : "MISS";
+    return cachedJsonResponse(origin, record, state);
+  } catch (error) {
+    if (inFlightCache.get(keyId) === shared) inFlightCache.delete(keyId);
+    throw error;
   }
-  return response;
 }
 
 /* ---------------- handlers ----------------------------------------------- */
@@ -539,6 +654,15 @@ async function handleResolve(origin, url) {
     lastError?.code || "resolve_failed",
     "音源解析失败：" + (lastError?.message || "未知错误")
   );
+}
+
+async function handleFormats(origin, url) {
+  const videoId = (url.searchParams.get("videoId") || "").trim();
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId))
+    return errorResponse(origin, 400, "bad_request", "videoId 格式不正确");
+  const deadline = Date.now() + FORMATS_DEADLINE_MS;
+  const formats = await invidiousFormats(videoId, deadline);
+  return jsonResponse(origin, 200, { ok: true, videoId, formats });
 }
 
 async function handleSearch(origin, url) {
@@ -604,13 +728,16 @@ export default {
 
     try {
       if (url.pathname === "/resolve") {
-        return await withCache(ctx, request, 600, () => handleResolve(origin, url));
+        return await withCache(ctx, origin, request, RESOLVE_CACHE_TTL_SECONDS, () => handleResolve(origin, url));
+      }
+      if (url.pathname === "/formats") {
+        return await withCache(ctx, origin, request, FORMATS_CACHE_TTL_SECONDS, () => handleFormats(origin, url));
       }
       if (url.pathname === "/search") {
-        return await withCache(ctx, request, 300, () => handleSearch(origin, url));
+        return await withCache(ctx, origin, request, SEARCH_CACHE_TTL_SECONDS, () => handleSearch(origin, url));
       }
       if (url.pathname === "/playlist") {
-        return await withCache(ctx, request, 300, () => handlePlaylist(origin, url));
+        return await withCache(ctx, origin, request, PLAYLIST_CACHE_TTL_SECONDS, () => handlePlaylist(origin, url));
       }
       return errorResponse(origin, 404, "not_found", "未知路径 " + url.pathname);
     } catch (e) {
