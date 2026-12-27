@@ -103,9 +103,15 @@ body.paused .bars i{animation-play-state:paused}
   padding:8px 10px;box-shadow:var(--shadow);position:relative;overflow:hidden;margin-bottom:8px;text-align:left;width:100%}
 #mini.on{display:flex}
 #mini img{width:42px;height:42px;border-radius:4px;object-fit:cover;flex:none;background:var(--card)}
-#mini .meta{flex:1;min-width:0}
-#mini .tt{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#mini .ta{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mini .meta{flex:1 1 auto;min-width:0;overflow:hidden}
+#mini .tt{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mini .ta{display:block;font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.marquee{display:block;overflow:hidden;white-space:nowrap;min-width:0}
+.marquee .mq-in{display:inline-block;white-space:nowrap;will-change:transform}
+.marquee.scrolling{text-overflow:clip}
+.marquee.scrolling .mq-in{padding-right:56px;animation:mq-scroll var(--mq-dur,12s) linear infinite}
+@keyframes mq-scroll{0%,12%{transform:translateX(0)}88%,100%{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){.marquee.scrolling .mq-in{animation:none}}
 #mini .ctl{width:42px;height:42px;display:grid;place-items:center;flex:none}
 #mini .ctl svg{width:26px;height:26px}
 #mini-prog{position:absolute;left:10px;right:10px;bottom:3px;height:2px;background:rgba(255,255,255,.25);border-radius:1px}
@@ -125,7 +131,7 @@ body.paused .bars i{animation-play-state:paused}
 #np-top{display:flex;align-items:center;justify-content:space-between}
 #np-top .from{font-size:12px;color:var(--sub2);text-align:center;flex:1;min-width:0}
 #np-top .from b{display:block;color:#fff;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#np-cover-wrap{position:relative;width:100%;aspect-ratio:1;max-height:44dvh;margin:14px auto 8px;border-radius:8px;overflow:hidden;box-shadow:var(--shadow);background:#1f1f1f;flex:none}
+#np-cover-wrap{position:relative;width:min(100%,44dvh);aspect-ratio:1;margin:14px auto 8px;border-radius:8px;overflow:hidden;box-shadow:var(--shadow);background:#1f1f1f;flex:none}
 #np-cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:2;transition:opacity .25s}
 #np-cover-wrap.mv #np-cover{opacity:0;pointer-events:none}
 #np-loading{position:absolute;inset:0;z-index:4;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(0,0,0,.42);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);color:#fff;font-size:13px;font-weight:600}
@@ -137,6 +143,7 @@ body.paused .bars i{animation-play-state:paused}
 #np-title-row{display:flex;align-items:center;gap:12px;margin-top:10px}
 #np-title{flex:1;min-width:0}
 #np-title .tt{font-size:21px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#np-like{flex:none}
 #np-title .ta{font-size:15px;color:var(--sub2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 #np-quality{font-size:11px;font-weight:600;color:var(--sub);margin-top:3px;letter-spacing:.02em}
 #np-quality.hq{color:var(--green)}
@@ -277,7 +284,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
     <div id="np-cover-wrap"><div id="ytwrap"></div><img id="np-cover" alt=""><div id="np-loading" role="status" aria-live="polite"><span class="np-spinner"></span><span id="np-loading-text">正在准备播放…</span></div></div>
     <div id="np-title-row">
       <div id="np-title"><div class="tt" id="np-tt">—</div><div class="ta" id="np-ta">—</div><div id="np-quality"></div></div>
-    <audio id="audio-el" playsinline preload="auto"></audio>
+    <audio id="audio-el" playsinline preload="auto"></audio><audio id="audio-next" playsinline preload="auto" style="display:none"></audio>
       <button class="icon-btn" id="np-like" style="color:#fff"></button>
     </div>
     <div id="seek-wrap">
@@ -458,7 +465,7 @@ const YouTubeSource={
     const fallback=["https://yt.chocolatemoo53.com"];
     this._instancePromise=(async()=>{
       try{
-        const text=await Net.fetchTimeout("https://api.invidious.io/instances.json",4000);
+        const text=await Net.fetchTimeout("https://api.invidious.io/instances.json",2500);
         const data=JSON.parse(text);
         const list=Array.isArray(data)
           ?data.filter(([,info])=>info&&info.type==="https"&&info.api&&info.cors)
@@ -475,7 +482,7 @@ const YouTubeSource={
       this._instancePromise=null;
     }
   },
-  async raceApi(path,transform,timeout=8000,signal=null){
+  async raceApi(path,transform,timeout=5000,signal=null){
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     const bases=(await this.instances()).slice(0,4);
     const controllers=bases.map(()=>new AbortController());
@@ -506,7 +513,7 @@ const YouTubeSource={
       }));
       if(!videos.length)throw new Error("当前实例没有搜索结果");
       return videos.slice(0,20);
-    },8000,signal);
+    },5000,signal);
   },
   async search(query,onRetry,{signal=null}={}){
     try{return await this.searchInvidious(query,signal)}
@@ -622,7 +629,7 @@ const YouTubeSource={
       const format=this.pickAudioFormat(data);
       if(!format)throw new Error("没有设备支持的独立音频流");
       return format;
-    },8000).then(format=>{
+    },5000).then(format=>{
       this._fmtCache.set(key,{format,expiresAt:Date.now()+4*60*1000});
       return format;
     }).finally(()=>this._fmtPending.delete(key));
@@ -665,14 +672,26 @@ const ICON={
 };
 let ytPlayer=null,ytReady=false,playerState=-1;
 let playMode=null,playSeq=0,qualityLabel="",trackLoading=false; /* playMode: "audio" | "yt" */
-const audioEl=document.getElementById("audio-el");
+let audioEl=document.getElementById("audio-el");
+let nextAudioEl=document.getElementById("audio-next");
 function setQuality(label,hq){qualityLabel=label;const el=$("#np-quality");el.textContent=label;el.classList.toggle("hq",!!hq)}
+let loadingSince=0,loadingMsg="",loadingTimer=null;
 function setTrackLoading(loading,message="正在加载音源…"){
   trackLoading=!!loading;
   const wrap=$("#np-cover-wrap");
   if(wrap)wrap.classList.toggle("loading",trackLoading);
   const label=$("#np-loading-text");
-  if(label&&message)label.textContent=message;
+  if(trackLoading){
+    if(message&&message!==loadingMsg){loadingMsg=message;loadingSince=Date.now()}
+    const paint=()=>{if(label&&trackLoading){
+      const s=Math.floor((Date.now()-loadingSince)/1000);
+      label.textContent=loadingMsg+(s>=3?`（已等待 ${s} 秒）`:"")}};
+    paint();
+    if(!loadingTimer)loadingTimer=setInterval(paint,1000);
+  }else{
+    loadingMsg="";loadingSince=0;
+    if(loadingTimer){clearInterval(loadingTimer);loadingTimer=null}
+  }
   const mini=$("#mini");
   if(mini)mini.classList.toggle("loading",trackLoading);
   syncPlayButtons();
@@ -682,9 +701,10 @@ function clearPlaybackWatchdog(){
   if(playbackWatchdog)clearTimeout(playbackWatchdog);
   playbackWatchdog=null;playbackWatchdogKey="";
 }
-function isCurrentAudioEvent(){
-  return playMode==="audio"&&Number(audioEl.dataset.playToken)===playSeq&&
-    audioEl.dataset.playVideoId===currentVideoId;
+function isCurrentAudioEvent(el){
+  el=el||audioEl;
+  return el===audioEl&&playMode==="audio"&&Number(el.dataset.playToken)===playSeq&&
+    el.dataset.playVideoId===currentVideoId;
 }
 function armPlaybackWatchdog(mode,id,timeout=16000){
   const seq=playSeq,key=seq+"|"+mode+"|"+id;
@@ -761,16 +781,20 @@ function unlockAudio(){
   if(audioUnlocked||playMode==="audio")return;
   audioUnlocked=true;
   const silent="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
-  try{
-    audioEl.src=silent;
-    const p=audioEl.play();
-    if(p&&p.then)p.then(()=>{if(audioEl.src===silent){audioEl.pause();audioEl.removeAttribute("src");audioEl.load()}}).catch(()=>{});
-  }catch(e){}
+  for(const el of [audioEl,nextAudioEl]){
+    if(!el||el===audioEl&&playMode==="audio")continue;
+    try{
+      el.src=silent;
+      const p=el.play();
+      if(p&&p.then)p.then(()=>{if(el.src===silent&&el!==audioEl||el.src===silent&&playMode!=="audio"){
+        el.pause();el.removeAttribute("src");el.load()}}).catch(()=>{});
+    }catch(e){}
+  }
 }
 document.addEventListener("pointerdown",unlockAudio,{once:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
-let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="";
+let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1;
 
 let ytScriptLoading=false;
 function loadYT(){
@@ -789,34 +813,43 @@ function loadYT(){
   window.onYouTubeIframeAPIReady=()=>{ytScriptLoading=false;createPlayer()};
   document.head.appendChild(tag);
 }
-audioEl.volume=S.volume/100;
-audioEl.addEventListener("playing",()=>{
-  if(isCurrentAudioEvent()){
-    clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(true);preloadNextTrack();
+function bindAudioEvents(el){
+  if(!el||el.dataset.bound)return;
+  el.dataset.bound="1";el.volume=S.volume/100;
+  el.addEventListener("playing",()=>{
+    if(isCurrentAudioEvent(el)){
+      clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(true);preloadNextTrack();
+    }
+  });
+  el.addEventListener("waiting",()=>{
+    if(isCurrentAudioEvent(el)){
+      setTrackLoading(true,"音频缓冲中…");armPlaybackWatchdog("audio",currentVideoId);
+    }
+  });
+  el.addEventListener("stalled",()=>{
+    if(isCurrentAudioEvent(el)){
+      setTrackLoading(true,"网络较慢，正在继续缓冲…");armPlaybackWatchdog("audio",currentVideoId);
+    }
+  });
+  el.addEventListener("pause",()=>{
+    if(isCurrentAudioEvent(el)){
+      clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(false);
+    }
+  });
+  el.addEventListener("ended",()=>{
+    if(isCurrentAudioEvent(el)){clearPlaybackWatchdog();onTrackEnded()}
+  });
+  el.addEventListener("error",()=>{
+    if(isCurrentAudioEvent(el))retryAudioSource(currentVideoId,el.currentTime||0,playSeq);
+  });
+}
+bindAudioEvents(audioEl);bindAudioEvents(nextAudioEl);
+function startAudio(fmt,id,startAt=0,preEl=null){
+  if(preEl&&preEl!==audioEl){
+    const old=audioEl;audioEl=preEl;nextAudioEl=old;
+    try{old.pause();old.removeAttribute("src");old.load()}catch(e){}
+    bindAudioEvents(audioEl);
   }
-});
-audioEl.addEventListener("waiting",()=>{
-  if(isCurrentAudioEvent()){
-    setTrackLoading(true,"音频缓冲中…");armPlaybackWatchdog("audio",currentVideoId);
-  }
-});
-audioEl.addEventListener("stalled",()=>{
-  if(isCurrentAudioEvent()){
-    setTrackLoading(true,"网络较慢，正在继续缓冲…");armPlaybackWatchdog("audio",currentVideoId);
-  }
-});
-audioEl.addEventListener("pause",()=>{
-  if(isCurrentAudioEvent()){
-    clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(false);
-  }
-});
-audioEl.addEventListener("ended",()=>{
-  if(isCurrentAudioEvent()){clearPlaybackWatchdog();onTrackEnded()}
-});
-audioEl.addEventListener("error",()=>{
-  if(isCurrentAudioEvent())retryAudioSource(currentVideoId,audioEl.currentTime||0,playSeq);
-});
-function startAudio(fmt,id,startAt=0){
   playMode="audio";currentVideoId=id;
   audioEl.dataset.playToken=String(playSeq);
   audioEl.dataset.playVideoId=id;
@@ -830,8 +863,11 @@ function startAudio(fmt,id,startAt=0){
   if(startAt>0)audioEl.addEventListener("loadedmetadata",()=>{
     if(isCurrentAudioEvent())try{audioEl.currentTime=startAt}catch(e){}
   },{once:true});
-  audioEl.src=fmt.url;
+  audioEl.preload="auto";
+  if(audioEl.src!==fmt.url){audioEl.src=fmt.url;try{audioEl.load()}catch(e){}}
   armPlaybackWatchdog("audio",id);
+  const seqAtStart=playSeq;
+  setTimeout(()=>{if(seqAtStart===playSeq&&playMode==="audio")preloadNextTrack()},600);
   audioEl.play().catch(err=>{
     if(!isCurrentAudioEvent())return;
     if(err&&err.name==="NotAllowedError"){
@@ -926,18 +962,48 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
   finally{if(YouTubeSource._matchPending.get(key)===entry)YouTubeSource._matchPending.delete(key)}
 }
 
+function invalidatePreload(){
+  preloadState=null;plannedNextIndex=-1;preloadPendingKey="";
+  if(nextAudioEl){try{nextAudioEl.pause();nextAudioEl.removeAttribute("src");nextAudioEl.load()}catch(e){}}
+}
+function computeNextIndex(){
+  if(!queue.length||qIndex<0||S.repeat==="one")return -1;
+  if(S.shuffle){
+    const rest=queue.map((_,i)=>i).filter(i=>!playedSet.has(i));
+    if(rest.length)return rest[Math.floor(Math.random()*rest.length)];
+    if(S.repeat==="all"){const r2=queue.map((_,i)=>i).filter(i=>i!==qIndex);
+      return r2.length?r2[Math.floor(Math.random()*r2.length)]:-1}
+    return -1;
+  }
+  if(qIndex+1<queue.length)return qIndex+1;
+  return S.repeat==="all"&&queue.length>1?0:-1;
+}
 async function preloadNextTrack(){
-  if(!currentTrack||!queue.length||qIndex<0||S.shuffle||S.repeat==="one")return;
-  let next=qIndex+1;
-  if(next>=queue.length){if(S.repeat!=="all")return;next=0}
+  if(!currentTrack||!queue.length||qIndex<0||S.repeat==="one")return;
+  if($("#np-cover-wrap").classList.contains("mv"))return;
+  let next=plannedNextIndex;
+  if(next<0||next>=queue.length||next===qIndex){next=computeNextIndex();plannedNextIndex=next}
+  if(next<0)return;
   const track=queue[next];
   if(!track||trackKey(track)===trackKey(currentTrack))return;
   const key=trackKey(track);
+  if(preloadState&&preloadState.index===next&&preloadState.key===key)return;
   if(preloadPendingKey===key)return;
   preloadPendingKey=key;
+  const seqAtStart=matchSeq;
   try{
     const videoId=await resolveTrack(track,{silent:true});
-    if(videoId)await YouTubeSource.audioFormat(videoId);
+    if(!videoId||seqAtStart!==matchSeq||plannedNextIndex!==next)return;
+    const fmt=await YouTubeSource.audioFormat(videoId);
+    if(seqAtStart!==matchSeq||plannedNextIndex!==next||!queue[next]||trackKey(queue[next])!==key)return;
+    preloadState={index:next,key,videoId,fmt,ready:false,expiresAt:Date.now()+3.5*60*1000};
+    upgradeCover(track);
+    const el=nextAudioEl;
+    el.preload="auto";el.src=fmt.url;
+    const mark=()=>{if(preloadState&&preloadState.key===key)preloadState.ready=true};
+    el.addEventListener("canplay",mark,{once:true});
+    el.addEventListener("canplaythrough",mark,{once:true});
+    try{el.load()}catch(e){}
   }catch(e){
     /* Playback still resolves normally when the user reaches this track. */
   }finally{if(preloadPendingKey===key)preloadPendingKey=""}
@@ -954,12 +1020,27 @@ async function playAt(index,{fromHistory=false}={}){
   if(!fromHistory&&history[history.length-1]!==index)history.push(index);
   pushRecent(currentTrack);
   syncNowPlaying();renderQueue();highlightPlayingRows();saveLast();
+  /* art + lyrics in parallel, never block playback */
   upgradeCover(currentTrack);
+  loadLyrics(currentTrack);
+  const cachedMatch=!!(currentTrack.videoId||
+    (S.match[trackKey(currentTrack)]&&S.match[trackKey(currentTrack)].candidates.length));
+  if(cachedMatch)setTrackLoading(true,"音源已缓存，正在缓冲…");
+  const pre=(preloadState&&preloadState.index===index&&
+    preloadState.key===trackKey(currentTrack)&&preloadState.expiresAt>Date.now()&&
+    !$("#np-cover-wrap").classList.contains("mv"))?preloadState:null;
+  if(pre){
+    preloadState=null;plannedNextIndex=-1;
+    playSeq++;currentVideoId=pre.videoId;
+    delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
+    startAudio(pre.fmt,pre.videoId,0,nextAudioEl);
+    return;
+  }
+  invalidatePreload();
   try{
     const vid=await resolveTrack(currentTrack,{signal:matchController.signal});
     if(seq!==matchSeq||matchController.signal.aborted)return;
     playVideoId(vid);
-    loadLyrics(currentTrack);
   }catch(e){
     if(seq!==matchSeq||matchController.signal.aborted)return;
     setTrackLoading(false);toast("歌曲音源匹配失败，自动跳过");
@@ -969,12 +1050,15 @@ async function playAt(index,{fromHistory=false}={}){
   }
 }
 function startQueue(tracks,startIndex,from){
+  invalidatePreload();
   queue=tracks.slice();queueFrom=from||"";playedSet=new Set();history=[];
   playAt(startIndex);
   $("#mini").classList.add("on");
 }
 function nextIndex(){
   if(!queue.length)return -1;
+  if(plannedNextIndex>=0&&plannedNextIndex<queue.length&&plannedNextIndex!==qIndex&&
+     S.repeat!=="one")return plannedNextIndex;
   if(S.shuffle){
     const rest=queue.map((_,i)=>i).filter(i=>!playedSet.has(i));
     if(!rest.length){if(S.repeat==="all"){playedSet=new Set([qIndex]);
@@ -1021,25 +1105,50 @@ async function changeVersion(){
   }catch(e){toast("换版本失败，稍后再试")}
   finally{busy(null)}
 }
-/* Spotify embed only gives playlist cover; fetch real album art via iTunes */
+/* Album art priority: iTunes -> Deezer -> Spotify cover -> YT thumb.
+   Search results carry a YouTube thumbnail; never prefer it. */
+const artPending=new Set();
+async function fetchJsonTimeout(url,ms=4500){
+  const c=new AbortController(),id=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw new Error("HTTP "+r.status);return await r.json()}
+  finally{clearTimeout(id)}
+}
+function artTitleMatch(want,got){
+  const norm=s=>String(s||"").toLowerCase().replace(/\s*[-–(].*$/,"").replace(/[^\p{L}\p{N}]+/gu," ").trim();
+  const a=norm(want),b=norm(got);
+  return !!a&&!!b&&(b.includes(a)||a.includes(b));
+}
 async function upgradeCover(track){
   const key=trackKey(track);
   const cached=S.match[key];
-  if(cached&&cached.art){if(track.cover!==cached.art){track.cover=cached.art;syncNowPlaying()}return}
+  if(cached&&cached.art){if(track.cover!==cached.art)track.cover=cached.art;
+    if(currentTrack&&trackKey(currentTrack)===key)syncNowPlaying();return}
+  if(artPending.has(key))return;
+  artPending.add(key);
+  const artist=(track.artist||"").split(",")[0].trim();
+  let art="";
   try{
-    const artist=(track.artist||"").split(",")[0].trim();
-    const term=encodeURIComponent(`${artist} ${track.title}`);
-    const r=await fetch(`https://itunes.apple.com/search?media=music&entity=song&limit=5&term=${term}`);
-    if(!r.ok)return;
-    const d=await r.json();
-    const hit=(d.results||[]).find(x=>x.artworkUrl100&&
-      x.trackName.toLowerCase().includes(track.title.toLowerCase().replace(/\s*[-–(].*$/,"").trim()));
-    if(!hit)return;
-    const art=hit.artworkUrl100.replace(/\/\d+x\d+bb\./,"/600x600bb.");
-    if(!S.match[key])S.match[key]={candidates:[],idx:0};
-    S.match[key].art=art;save();
-    if(currentTrack&&trackKey(currentTrack)===key){currentTrack.cover=art;syncNowPlaying()}
+    const term=encodeURIComponent(`${artist} ${track.title}`.trim());
+    const d=await fetchJsonTimeout(`https://itunes.apple.com/search?media=music&entity=song&limit=8&term=${term}`);
+    const hit=(d.results||[]).find(x=>x.artworkUrl100&&artTitleMatch(track.title,x.trackName)&&
+      (!artist||artTitleMatch(artist,x.artistName)||String(x.artistName||"").toLowerCase().includes(artist.toLowerCase())));
+    if(hit)art=hit.artworkUrl100.replace(/\d+x\d+bb/,"600x600bb");
   }catch(e){}
+  if(!art)try{
+    const q=encodeURIComponent(`${artist} ${track.title}`.trim());
+    const d=await fetchJsonTimeout(`https://api.deezer.com/search?q=${q}&limit=8`);
+    const hit=(d.data||[]).find(x=>x.album&&(x.album.cover_xl||x.album.cover_big)&&
+      artTitleMatch(track.title,x.title)&&
+      (!artist||artTitleMatch(artist,x.artist&&x.artist.name)));
+    if(hit)art=hit.album.cover_xl||hit.album.cover_big;
+  }catch(e){}
+  artPending.delete(key);
+  track._artTried=true;
+  if(art){
+    if(!S.match[key])S.match[key]={candidates:[],idx:0};
+    S.match[key].art=art;save();track.cover=art;
+  }
+  if(currentTrack&&trackKey(currentTrack)===key)syncNowPlaying();
 }
 function pushRecent(t){
   S.recent=[{...t},...S.recent.filter(r=>trackKey(r)!==trackKey(t))].slice(0,30);save();
@@ -1072,7 +1181,7 @@ function updateMediaSession(){
   try{
     navigator.mediaSession.metadata=new MediaMetadata({
       title:currentTrack.title,artist:currentTrack.artist,album:queueFrom||"My Music",
-      artwork:currentTrack.cover?[{src:currentTrack.cover,sizes:"512x512"}]:[]});
+      artwork:displayCover(currentTrack)?[{src:displayCover(currentTrack),sizes:"512x512"}]:[]});
     navigator.mediaSession.playbackState=playerState===1?"playing":"paused";
     navigator.mediaSession.setActionHandler("play",()=>resumeCurrent());
     navigator.mediaSession.setActionHandler("pause",()=>pauseCurrent());
@@ -1212,7 +1321,7 @@ function openPlaylist(id){
     if(currentTrack&&queueFrom===p.name&&queue.length===p.tracks.length){togglePlay();return}
     startQueue(p.tracks,S.shuffle?Math.floor(Math.random()*p.tracks.length):0,p.name);
   };
-  $("#pl-shuffle").onclick=()=>{S.shuffle=!S.shuffle;save();syncModeButtons();
+  $("#pl-shuffle").onclick=()=>{S.shuffle=!S.shuffle;save();syncModeButtons();invalidatePreload();
     $("#pl-shuffle").classList.toggle("on",S.shuffle);
     toast(S.shuffle?"随机播放开（每首播一次不重复）":"随机播放关")};
   const menu=$("#pl-menu");
@@ -1263,15 +1372,44 @@ function syncModeButtons(){
   $("#ctl-repeat").classList.toggle("on",S.repeat!=="off");
   $("#repeat-badge").textContent=S.repeat==="one"?"1":"";
 }
+function setMarquee(el,text){
+  if(!el)return;
+  el.classList.add("marquee");el.classList.remove("scrolling");
+  el.innerHTML="";
+  const inner=document.createElement("span");inner.className="mq-in";inner.textContent=text||"";
+  el.appendChild(inner);el.title=text||"";
+  requestAnimationFrame(()=>{
+    if(!inner.isConnected||el.clientWidth===0)return;
+    if(inner.scrollWidth>el.clientWidth+2){
+      inner.textContent=(text||"")+"\u00a0\u00a0\u00a0\u00a0";
+      const dup=document.createElement("span");dup.className="mq-in";dup.setAttribute("aria-hidden","true");
+      dup.textContent=inner.textContent;el.appendChild(dup);
+      const dist=inner.scrollWidth;
+      el.style.setProperty("--mq-dur",Math.max(7,dist/42)+"s");
+      el.classList.add("scrolling");
+    }
+  });
+}
+const isYtThumb=u=>/i\.ytimg\.com/.test(u||"");
+function displayCover(t){
+  const cached=S.match[trackKey(t)];
+  if(cached&&cached.art)return cached.art;
+  if(t.cover&&!isYtThumb(t.cover))return t.cover;
+  /* YouTube thumbnail (often VEVO/letterboxed) only as last resort,
+     after iTunes/Deezer lookup has actually failed. */
+  if(t.cover&&t._artTried)return t.cover;
+  return "";
+}
 function syncNowPlaying(){
   if(!currentTrack)return;
   const t=currentTrack;
-  $("#mini-title").textContent=t.title;$("#mini-artist").textContent=t.artist||"";
-  $("#mini-cover").src=t.cover||"";
-  $("#np-tt").textContent=t.title;$("#np-ta").textContent=t.artist||"";
+  setMarquee($("#mini-title"),t.title);$("#mini-artist").textContent=t.artist||"";
+  const cover=displayCover(t);
+  $("#mini-cover").src=cover;
+  setMarquee($("#np-tt"),t.title);$("#np-ta").textContent=t.artist||"";
   $("#np-from").textContent=queueFrom||"My Music";
-  $("#np-cover").src=t.cover||"";
-  $("#np-bg").style.backgroundImage=t.cover?`url("${t.cover}")`:"none";
+  $("#np-cover").src=cover;
+  $("#np-bg").style.backgroundImage=cover?`url("${cover}")`:"none";
   $("#t-dur").textContent=t.durationMs?fmtDur(t.durationMs):"0:00";
   syncPlayButtons();syncLikeButtons();syncModeButtons();updateMediaSession();
 }
@@ -1296,7 +1434,8 @@ function moveQueue(i,dir){
   if(qIndex===i)qIndex=j;else if(qIndex===j)qIndex=i;
   playedSet=new Set([...playedSet].map(x=>x===i?j:x===j?i:x));
   history=history.map(x=>x===i?j:x===j?i:x);
-  renderQueue();saveLast();
+  invalidatePreload();renderQueue();saveLast();
+  if(playerState===1)preloadNextTrack();
 }
 /* bottom sheet */
 function openSheet(title,sub,items){
@@ -1312,7 +1451,7 @@ function openTrackMenu(track,ctx,index){
     {label:isFav(track)?"取消收藏":"收藏到喜欢的歌曲",fn:()=>toggleFav(track)},
     {label:"下一首播放",fn:()=>{
       if(!queue.length){startQueue([track],0,"单曲");return}
-      queue.splice(qIndex+1,0,track);renderQueue();saveLast();toast("已加入下一首")}},
+      queue.splice(qIndex+1,0,track);invalidatePreload();renderQueue();saveLast();toast("已加入下一首");if(playerState===1)preloadNextTrack()}},
     {label:"换一个版本",fn:async()=>{
       if(currentTrack&&trackKey(currentTrack)===trackKey(track)){changeVersion();return}
       const key=trackKey(track);
@@ -1422,10 +1561,10 @@ function init(){
   $("#np-play").onclick=togglePlay;
   $("#ctl-next").onclick=()=>nextTrack();
   $("#ctl-prev").onclick=prevTrack;
-  $("#ctl-shuffle").onclick=()=>{S.shuffle=!S.shuffle;save();syncModeButtons();
+  $("#ctl-shuffle").onclick=()=>{S.shuffle=!S.shuffle;save();syncModeButtons();invalidatePreload();if(playerState===1)preloadNextTrack();
     toast(S.shuffle?"随机播放开（每首播一次不重复）":"随机播放关")};
   $("#ctl-repeat").onclick=()=>{
-    S.repeat=S.repeat==="off"?"all":S.repeat==="all"?"one":"off";save();syncModeButtons();
+    S.repeat=S.repeat==="off"?"all":S.repeat==="all"?"one":"off";save();syncModeButtons();invalidatePreload();if(playerState===1)preloadNextTrack();
     toast(S.repeat==="all"?"列表循环":S.repeat==="one"?"单曲循环":"循环关")};
   $("#np-like").onclick=()=>currentTrack&&toggleFav(currentTrack);
   $("#np-more").onclick=()=>currentTrack&&openTrackMenu(currentTrack,"np",qIndex);
@@ -1479,7 +1618,7 @@ function init(){
     get queue(){return queue},get qIndex(){return qIndex},
     get currentTrack(){return currentTrack},get currentVideoId(){return currentVideoId},
     get playerState(){return playerState},get playMode(){return playMode},
-    get qualityLabel(){return qualityLabel},audioEl,YouTubeSource};
+    get qualityLabel(){return qualityLabel},get audioEl(){return audioEl},get nextAudioEl(){return nextAudioEl},get preloadState(){return preloadState},get plannedNextIndex(){return plannedNextIndex},YouTubeSource,setMarquee,displayCover,invalidatePreload,preloadNextTrack};
 }
 document.addEventListener("DOMContentLoaded",init);
 </script>
