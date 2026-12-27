@@ -164,14 +164,10 @@ async function getInstances(deadline) {
       instanceCache.promise = null;
     });
   }
-  // Give instance discovery a short head start, but cap the cold-start
-  // penalty at 250 ms. If it is slower, use the known fallback list now.
+  // Never block a media lookup on discovery. The current request races the
+  // known node immediately and can join newly discovered nodes mid-flight.
   const known = instanceCache.list || FALLBACK_INSTANCES;
-  const discovered = await Promise.race([
-    instanceCache.promise,
-    new Promise((resolve) => setTimeout(() => resolve(known), 250)),
-  ]);
-  return sortByLatency(discovered && discovered.length ? discovered : known);
+  return sortByLatency(known);
 }
 
 /**
@@ -208,26 +204,47 @@ async function raceInstances(path, transform, deadline) {
     }
   };
   let backupTimer = null;
-  let backupStarted = false;
+  const requestStartedAt = Date.now();
+  const requests = [];
   try {
     const primary = attempt(bases[0]);
-    if (bases.length === 1) return await primary;
+    requests.push(primary);
 
-    const backups = new Promise((resolve, reject) => {
-      const startBackups = () => {
-        if (backupStarted) return;
-        backupStarted = true;
-        if (backupTimer) clearTimeout(backupTimer);
-        const rest = bases.slice(1);
-        Promise.any(rest.map(attempt)).then(resolve, reject);
-      };
-      // Hedge instead of fanning out to four mirrors at once. A slow or
-      // failing preferred host gets backups quickly; a fast host stays cheap.
-      backupTimer = setTimeout(startBackups, 280);
-      primary.catch(startBackups);
-    });
+    const launchKnownBackups = () => {
+      if (settled) throw new DOMException("Aborted", "AbortError");
+      const rest = bases.slice(1);
+      if (!rest.length) throw new Error("没有其他已知音源实例");
+      return Promise.any(rest.map(attempt));
+    };
 
-    return await Promise.any([primary, backups]);
+    if (bases.length > 1) {
+      // Hedge the already-known alternatives after 280 ms; launch immediately
+      // when the primary fails.
+      const backup = new Promise((resolve, reject) => {
+        const run = () => {
+          if (backupTimer) clearTimeout(backupTimer);
+          launchKnownBackups().then(resolve, reject);
+        };
+        backupTimer = setTimeout(run, 280);
+        primary.catch(run);
+      });
+      requests.push(backup);
+    }
+
+    // On a cold isolate the cached list may only contain the fallback host.
+    // As soon as discovery completes, add new nodes to this same request.
+    const discovery = instanceCache.promise;
+    if (discovery) {
+      requests.push(discovery.then((refreshed) => {
+        if (settled) throw new DOMException("Aborted", "AbortError");
+        const known = new Set(bases);
+        const extra = (refreshed || []).filter((base) => !known.has(base)).slice(0, 4);
+        if (!extra.length) throw new Error("没有发现其他音源实例");
+        return Promise.any(extra.map(attempt));
+      }));
+    }
+
+    return await Promise.any(requests);
   } catch (e) {
     const first = e && e.errors && e.errors.length ? e.errors[0] : e;
     throw Object.assign(new Error("音源实例全部失败：" + (first?.message || first)), {
