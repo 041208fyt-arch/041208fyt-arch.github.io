@@ -26,7 +26,10 @@
     return new URL(raw, self.location.href);
   }
 
-  function assertAllowed(input) {
+  let nextPermissionId = 1;
+  const pendingPermissions = new Map();
+
+  async function assertAllowed(input) {
     const url = asUrl(input);
     const host = url.hostname.toLowerCase();
     if (url.protocol !== "https:") throw new Error("插件网络请求仅允许 HTTPS");
@@ -34,18 +37,34 @@
     const allowed = allowedHosts.some(function (base) {
       return host === base || host.endsWith("." + base);
     });
-    if (!allowed) throw new Error("插件请求了未授权域名：" + host);
+    if (!allowed) {
+      const permissionId = nextPermissionId++;
+      const granted = await new Promise(function (resolve) {
+        const timer = setTimeout(function () {
+          pendingPermissions.delete(permissionId);
+          resolve(false);
+        }, 25000);
+        pendingPermissions.set(permissionId, function (value) {
+          clearTimeout(timer);
+          pendingPermissions.delete(permissionId);
+          resolve(!!value);
+        });
+        self.postMessage({ type: "permission-request", id: permissionId, host: host });
+      });
+      if (!granted) throw new Error("未获准访问插件域名：" + host);
+      allowedHosts.push(host);
+    }
     return url;
   }
 
   async function restrictedFetch(input, init) {
-    const url = assertAllowed(input);
+    const url = await assertAllowed(input);
     const options = Object.assign({}, init || {}, {
       credentials: "omit",
-      redirect: "follow"
+      redirect: "error"
     });
     const response = await nativeFetch(url.href, options);
-    if (response.url) assertAllowed(response.url);
+    if (response.url) await assertAllowed(response.url);
     return response;
   }
 
@@ -252,6 +271,11 @@
 
   self.addEventListener("message", async function (event) {
     const message = event.data || {};
+    if (message.type === "permission-response") {
+      const resolvePermission = pendingPermissions.get(message.id);
+      if (resolvePermission) resolvePermission(message.allow === true);
+      return;
+    }
     if (message.type === "init") {
       try {
         allowedHosts = Array.isArray(message.allowedHosts)
