@@ -176,6 +176,19 @@
     request.spread = function (fn) { return function (items) { return fn.apply(null, items); }; };
     request.isAxiosError = function (error) { return !!(error && error.response); };
     request.defaults = defaults;
+    request.default = request;
+    request.CancelToken = {
+      source: function () {
+        const controller = new AbortController();
+        return {
+          token: { promise: new Promise(function (resolve) {
+            controller.signal.addEventListener("abort", function () { resolve({ __CANCEL__: true }); }, { once: true });
+          }), signal: controller.signal },
+          cancel: function () { controller.abort(); }
+        };
+      }
+    };
+    request.isCancel = function (error) { return !!(error && error.__CANCEL__); };
     request.interceptors = {
       request: { use: function () { return 0; }, eject: function () {} },
       response: { use: function () { return 0; }, eject: function () {} }
