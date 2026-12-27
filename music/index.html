@@ -350,12 +350,27 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
       </div>
       <p class="help">在 Spotify 里打开歌单 → <b>…</b> → <b>分享</b> → <b>复制链接</b>，粘贴到这里。不用登录你的账号。<br>
       私密歌单先改成<b>公开</b>再复制链接，导入完可改回私密；或者用下面的歌名清单导入。</p>
+      <div class="import-row" style="margin-top:12px">
+        <input class="pill-input" id="ne-import-url" placeholder="粘贴网易云歌单链接 / ID" autocomplete="off">
+        <button class="btn btn-green" id="ne-import-btn">导入</button>
+      </div>
+      <p class="help">网易云：打开歌单 → 分享 → 复制链接，粘贴到这里（需公开歌单）。</p>
       <details>
         <summary>用歌名清单导入（私密歌单 / 超过100首）</summary>
         <input class="pill-input" id="paste-name" placeholder="歌单名字" style="margin:10px 0 8px">
         <textarea class="pill-input" id="paste-list" placeholder="一行一首，格式：歌手 - 歌名&#10;Drake - God's Plan&#10;Avril Lavigne - Complicated"></textarea>
         <button class="btn btn-dark" id="paste-btn" style="margin-top:10px">创建歌单</button>
       </details>
+    </div>
+    <h2 class="sec">使用教程</h2>
+    <div class="card">
+      <p class="help" style="line-height:1.8">
+      <b>1. 音源</b>：已自动接入网易云，点歌即可播放，不用安装任何东西。<br>
+      <b>2. 导入歌单</b>：上面粘贴 Spotify 或网易云公开歌单的分享链接，一键导入。私密歌单先改公开，导入完可改回。<br>
+      <b>3. 搜歌</b>：底部「搜索」页直接搜歌名/歌手。<br>
+      <b>4. 换版本</b>：播放页点「换版本」，可手动选网易云/YouTube 的具体版本，优先成人版。<br>
+      <b>5. 切换用户</b>：首页左上角点头像，Theo 和 Guest 的歌单完全独立。<br>
+      <b>6. 数据</b>：歌单只存在这台手机浏览器里，清除浏览器数据会丢失。</p>
     </div>
     <div id="lib-playlists"></div>
   </section>
@@ -3109,10 +3124,10 @@ document.addEventListener("DOMContentLoaded",init);
   document.getElementById("switch-theo").onclick=function(){sw("theo")};
   document.getElementById("switch-guest").onclick=function(){sw("guest")};
   document.getElementById("switch-cancel").onclick=function(){document.getElementById("user-sheet").style.display="none"};
-  if(user==="guest"&&!localStorage.getItem("mm-guest-guided")){
+  if(user==="guest"&&!localStorage.getItem("mm-guest-guided2")){
     document.getElementById("guest-guide").style.display="block";}
   document.getElementById("guest-guide-ok").onclick=function(){
-    localStorage.setItem("mm-guest-guided","1");
+    localStorage.setItem("mm-guest-guided2","1");
     document.getElementById("guest-guide").style.display="none";};
   // NetEase playlist import via Worker
   var btn=document.getElementById("ne-import-btn");
