@@ -204,7 +204,7 @@ async function raceInstances(path, transform, deadline) {
     }
   };
   let backupTimer = null;
-  const requestStartedAt = Date.now();
+  let backupStarted = false;
   const requests = [];
   try {
     const primary = attempt(bases[0]);
@@ -222,6 +222,8 @@ async function raceInstances(path, transform, deadline) {
       // when the primary fails.
       const backup = new Promise((resolve, reject) => {
         const run = () => {
+          if (backupStarted) return;
+          backupStarted = true;
           if (backupTimer) clearTimeout(backupTimer);
           launchKnownBackups().then(resolve, reject);
         };
