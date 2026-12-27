@@ -687,7 +687,7 @@ const NavidromeSource={
   name:"Navidrome / OpenSubsonic",
   config(){return S.sourceSettings||{}},
   configured(){const c=this.config();return !!(c.baseUrl&&c.apiKey)},
-  baseUrl(){return String(this.config().baseUrl||"").trim().replace(/\\/+$/,"")},
+  baseUrl(){return String(this.config().baseUrl||"").trim().replace(/\/+$/,"")},
   async request(endpoint,params={},timeout=6500){
     const c=this.config();
     if(!c.baseUrl||!c.apiKey)throw new Error("请先配置 Navidrome 服务器和 API Key");
@@ -1705,13 +1705,13 @@ function init(){
   $("#nd-key").value=S.sourceSettings.apiKey||"";
   $("#nd-status").textContent=NavidromeSource.configured()?"已配置 Navidrome / OpenSubsonic。":"未配置。";
   $("#nd-save").onclick=()=>{
-    S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\\/+$/,""),apiKey:$("#nd-key").value.trim()};
+    S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\/+$/,""),apiKey:$("#nd-key").value.trim()};
     save();
     $("#nd-status").textContent=NavidromeSource.configured()?"已保存在当前设备。":"请填写服务器地址和 API Key。";
     toast(NavidromeSource.configured()?"音源配置已保存":"配置未完整");
   };
   $("#nd-test").onclick=async()=>{
-    S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\\/+$/,""),apiKey:$("#nd-key").value.trim()};
+    S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\/+$/,""),apiKey:$("#nd-key").value.trim()};
     save();
     if(!NavidromeSource.configured()){toast("请先填写服务器地址和 API Key");return}
     $("#nd-status").textContent="正在测试连接…";
