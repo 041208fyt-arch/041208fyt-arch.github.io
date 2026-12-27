@@ -362,8 +362,8 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
         <button class="btn btn-dark" id="paste-btn" style="margin-top:10px">创建歌单</button>
       </details>
     </div>
-    <h2 class="sec">使用教程</h2>
-    <div class="card">
+    <h2 class="sec" id="tutorial-sec">使用教程</h2>
+    <div class="card" id="tutorial-card">
       <p class="help" style="line-height:1.8">
       <b>1. 音源</b>：已自动接入网易云，点歌即可播放，不用安装任何东西。<br>
       <b>2. 导入歌单</b>：上面粘贴 Spotify 或网易云公开歌单的分享链接，一键导入。私密歌单先改公开，导入完可改回。<br>
@@ -3117,6 +3117,7 @@ document.addEventListener("DOMContentLoaded",init);
 (function(){
   var user=localStorage.getItem("mm-user")==="guest"?"guest":"theo";
   var av=document.getElementById("user-switch");
+  if(user!=="guest"){var ts=document.getElementById("tutorial-sec"),tc=document.getElementById("tutorial-card");if(ts)ts.style.display="none";if(tc)tc.style.display="none";}
   if(av){av.textContent=user==="guest"?"G":"T";
     if(user==="guest")av.style.background="linear-gradient(145deg,#7b61ff,#5a3df0)";
     av.onclick=function(){document.getElementById("user-sheet").style.display="block"};}
