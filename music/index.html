@@ -1166,7 +1166,7 @@ async function preloadNextTrack(){
   if(next<0||next>=queue.length||next===qIndex){next=computeNextIndex();plannedNextIndex=next}
   if(next<0)return;
   const track=queue[next];
-  if(!track||trackKey(track)===trackKey(currentTrack)||track.providerId==="navidrome")return;
+  if(!track||trackKey(track)===trackKey(currentTrack)||track.providerId==="navidrome"||track.providerId==="audius")return;
   const key=trackKey(track);
   if(preloadState&&preloadState.index===next&&preloadState.key===key)return;
   if(preloadPendingKey===key)return;
