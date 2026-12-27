@@ -2501,7 +2501,7 @@ async function loadLyrics(track){
     if(d.type==="synced"){
       $("#lyrics-body").innerHTML=d.lines.map((l,i)=>
         '<div class="lyric-line future" data-t="'+Number(l.t)+'" data-i="'+i+'">'+esc(l.text)+'</div>').join("");
-      $("#lyrics-body .lyric-line").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
+      $$("#lyrics-body .lyric-line").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
     }else{
       $("#lyrics-body").innerHTML='<div class="lyric-plain">'+esc(d.text)+'</div>';
     }
@@ -3189,7 +3189,7 @@ function init(){
     $("#np").classList.add("on")};
   $("#np-close").onclick=()=>{
     $("#np").classList.remove("on");
-    $(".panel").forEach(p=>p.classList.remove("on"));
+    $$(".panel").forEach(p=>p.classList.remove("on"));
     $("#tool-lyrics").classList.remove("on");
   };
   $("#np-play").onclick=togglePlay;
@@ -3229,7 +3229,7 @@ function init(){
     $("#tool-lyrics").classList.remove("on");
     renderQueue();$("#panel-queue").classList.toggle("on");
   };
-  $("[data-close-panel]").forEach(el=>el.onclick=()=>{
+  $$("[data-close-panel]").forEach(el=>el.onclick=()=>{
     const panel=el.closest(".panel");
     panel.classList.remove("on");
     if(panel.id==="panel-lyrics")$("#tool-lyrics").classList.remove("on");
