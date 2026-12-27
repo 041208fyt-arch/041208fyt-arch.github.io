@@ -1770,6 +1770,16 @@ async function resolveAhead(index,seq){
         if(el.src!==fmt.url){el.src=fmt.url;try{el.load()}catch(e){}}
         updateAheadBuffer(rec,el);
         if(!rec.buffered)primeNextAudio(rec,el,seq);
+        /* iOS blocks 2nd-element prebuffer: download next track as blob via Worker */
+        setTimeout(async()=>{try{
+          if(rec.blobUrl||seq!==aheadSeq)return;
+          const r=await fetch(WORKER_BASE+"/stream?u="+encodeURIComponent(fmt.url)+"&k="+WORKER_KEY);
+          if(!r.ok)return;const b=await r.blob();
+          if(b.size<100000||seq!==aheadSeq)return;
+          if(window.__mmBlob)URL.revokeObjectURL(window.__mmBlob);
+          rec.blobUrl=URL.createObjectURL(b);window.__mmBlob=rec.blobUrl;
+          rec.buffered=true;rec.bufferedSeconds=999;updatePreloadIndicator();
+        }catch(e){}},8000);
       }
       upgradeCover(track);
     }catch(e){
@@ -1853,7 +1863,7 @@ async function playAt(index,{fromHistory=false}={}){
     if(pre.diag)pre.diag.cutoverStartedAt=cutoverClickAt;
     playSeq++;currentProviderId=pre.providerId||"youtube";currentVideoId=pre.videoId;
     delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
-    startAudio(pre.fmt,pre.videoId,0,nextAudioEl.src===pre.fmt.url?nextAudioEl:null,preBuffered,pre.diag||null);
+    startAudio(pre.blobUrl?{...pre.fmt,url:pre.blobUrl}:pre.fmt,pre.videoId,0,pre.blobUrl?null:(nextAudioEl.src===pre.fmt.url?nextAudioEl:null),preBuffered||!!pre.blobUrl,pre.diag||null);
     return;
   }
   /* Keep the active track first in the network queue. The audio/iframe
