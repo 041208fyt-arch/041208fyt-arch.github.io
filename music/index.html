@@ -1942,6 +1942,7 @@ async function playAt(index,{fromHistory=false}={}){
   if(cachedMatch)setTrackLoading(true,"选流中（匹配已缓存）…");
   const aheadHit=aheadCache.get(trackKey(currentTrack));
   const pre=(aheadHit&&aheadHit.expiresAt>Date.now()&&
+    localStorage.getItem("mm-src-pri2")==="yt"&&
     !$("#np-cover-wrap").classList.contains("mv"))?aheadHit:null;
   // Re-check the live MediaElement buffer at cutover. Safari may evict
   // buffered bytes after pausing the silent warm-up; never trust a stale flag.
