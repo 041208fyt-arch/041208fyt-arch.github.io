@@ -12,6 +12,9 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
+<link rel="preconnect" href="https://api.invidious.io" crossorigin>
+<link rel="preconnect" href="https://yt.chocolatemoo53.com" crossorigin>
+<link rel="preconnect" href="https://api.allorigins.win" crossorigin>
 <style>
 :root{
   --bg:#000;--s1:#121212;--s2:#181818;--s3:#1f1f1f;--card:#252525;
@@ -195,6 +198,7 @@ body.paused .bars i{animation-play-state:paused}
 .sheet-item{display:flex;align-items:center;gap:14px;width:100%;text-align:left;padding:14px;font-size:15px;border-radius:10px}
 .sheet-item:active{background:var(--card)}
 .sheet-item.danger{color:var(--red)}
+#sheet .sheet-sub{white-space:pre-line;overflow-wrap:anywhere;line-height:1.5;max-height:42vh;overflow:auto}
 .sheet-item svg{width:21px;height:21px;flex:none}
 #toast{position:fixed;left:50%;bottom:calc(var(--safe-b) + 150px);transform:translate(-50%,16px);z-index:95;
   background:#2e77d0;color:#fff;font-size:14px;font-weight:600;padding:11px 18px;border-radius:8px;box-shadow:var(--shadow);
@@ -232,6 +236,34 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
         <textarea class="pill-input" id="paste-list" placeholder="一行一首，格式：歌手 - 歌名&#10;Drake - God's Plan&#10;Avril Lavigne - Complicated"></textarea>
         <button class="btn btn-dark" id="paste-btn" style="margin-top:10px">创建歌单</button>
       </details>
+    </div>
+    <h2 class="sec">第三方音乐服务器</h2>
+    <div class="card">
+      <p class="help" style="margin-top:0">可连接你自己部署的 Navidrome / OpenSubsonic 音乐库。服务器地址和 API Key 只保存在当前设备，不会提交到 GitHub。</p>
+      <input class="pill-input" id="nd-url" placeholder="服务器地址，例如 https://music.example.com" autocomplete="url" inputmode="url">
+      <input class="pill-input" id="nd-key" placeholder="Navidrome API Key" autocomplete="off" style="margin-top:8px">
+      <div class="import-row">
+        <button class="btn btn-dark" id="nd-save">保存音源</button>
+        <button class="btn btn-outline" id="nd-test">测试连接</button>
+      </div>
+      <p class="help" id="nd-status">未配置。此音源不会影响现有 YouTube 搜索与播放。</p>
+      <div class="divider" style="height:1px;background:#383838;margin:14px 0"></div>
+      <b style="font-size:14px">Audius 开放音乐目录</b>
+      <p class="help" style="margin:5px 0 8px">可搜索独立音乐人主动发布的开放曲目。API Key 可选；不要填写 Bearer Token。</p>
+      <input class="pill-input" id="audius-key" placeholder="Audius API Key（可选）" autocomplete="off">
+      <div class="import-row"><button class="btn btn-dark" id="audius-save">保存 Audius 设置</button></div>
+      <p class="help" id="audius-status">无需会员；曲库以独立音乐与开放授权作品为主，不等于主流商业曲库。</p>
+      <div class="divider" style="height:1px;background:#383838;margin:14px 0"></div>
+      <b style="font-size:14px">MusicFree 第三方插件</b>
+      <p class="help" style="margin:5px 0 8px">可导入兼容 MusicFree 协议的公开 JS 插件。插件在独立 Worker 中运行，不能读取本网站的歌单、账号密钥或页面；网络请求仅允许经你确认的 HTTPS 域名。第三方接口还必须支持浏览器 CORS。浏览器不支持需要 Cookie、自定义音频请求头或 Node 原生模块的插件。</p>
+      <input class="pill-input" id="mf-plugin-url" placeholder="粘贴 MusicFree 插件 .js 地址（建议 GitHub Raw）" autocomplete="url" inputmode="url">
+      <div class="import-row">
+        <button class="btn btn-dark" id="mf-plugin-add">导入插件</button>
+        <button class="btn btn-outline" id="mf-preset-maoerfm">猫耳FM示例</button>
+        <button class="btn btn-outline" id="mf-preset-yinyuetai">音悦台示例</button>
+      </div>
+      <p class="help" id="mf-plugin-status">尚未导入第三方插件。安装前会显示插件访问的域名与源码指纹。</p>
+      <div id="mf-plugin-list"></div>
     </div>
     <div id="home-recent"></div>
     <h2 class="sec">我的歌单</h2>
@@ -320,6 +352,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
 <div id="sheet"><div class="grab"></div><div id="sheet-body"></div></div>
 <div id="busy"><span class="spin"></span><span id="busy-text">加载中…</span></div>
 <div id="toast"></div>
+<script src="musicfree-plugin-runtime.js"></script>
 <script>
 "use strict";
 /* ============ utils ============ */
@@ -352,6 +385,9 @@ S.match=S.match&&typeof S.match==="object"&&!Array.isArray(S.match)?S.match:{};
 S.shuffle=!!S.shuffle;
 S.repeat=["off","all","one"].includes(S.repeat)?S.repeat:"off";
 S.volume=Math.max(0,Math.min(100,Number.isFinite(Number(S.volume))?Number(S.volume):80));
+S.sourceSettings=S.sourceSettings&&typeof S.sourceSettings==="object"?S.sourceSettings:{};
+S.audiusSettings=S.audiusSettings&&typeof S.audiusSettings==="object"?S.audiusSettings:{};
+S.musicFreePlugins=Array.isArray(S.musicFreePlugins)?S.musicFreePlugins.filter(p=>p&&p.platform&&p.url&&p.hash):[];
 if(!S.last||!Array.isArray(S.last.queue))S.last=null;
 function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
 const isFav=t=>S.favorites.some(f=>trackKey(f)===trackKey(t));
@@ -362,22 +398,22 @@ function toggleFav(t){const k=trackKey(t);
 
 /* ============ source adapters (plugin-style, built-in only) ============ */
 const Net={
-  async fetchTimeout(url,ms=12000,{signal}={}){
+  async fetchTimeout(url,ms=12000,{signal,headers={}}={}){
     const c=new AbortController(),id=setTimeout(()=>c.abort(),ms),abort=()=>c.abort();
     if(signal){if(signal.aborted)c.abort();else signal.addEventListener("abort",abort,{once:true})}
-    try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw new Error("HTTP "+r.status);return await r.text()}
+    try{const r=await fetch(url,{signal:c.signal,headers});if(!r.ok)throw new Error("HTTP "+r.status);return await r.text()}
     finally{clearTimeout(id);if(signal)signal.removeEventListener("abort",abort)}
   },
-  async viaProxy(url,{validate=null,onRetry=null,signal=null}={}){
+  async viaProxy(url,{validate=null,onRetry=null,signal=null,timeoutMs=12000,rounds=2,parallel=2}={}){
     const target="https://api.allorigins.win/raw?url="+encodeURIComponent(url);
     let lastErr=null;
-    for(let round=0;round<2;round++){
+    for(let round=0;round<rounds;round++){
       if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
-      const controllers=[new AbortController(),new AbortController()];
+      const controllers=Array.from({length:Math.max(1,Math.min(3,parallel))},()=>new AbortController());
       const abortAll=()=>controllers.forEach(controller=>controller.abort());
       if(signal)signal.addEventListener("abort",abortAll,{once:true});
       const attempt=async controller=>{
-        const text=await this.fetchTimeout(target,12000,{signal:controller.signal});
+        const text=await this.fetchTimeout(target,timeoutMs,{signal:controller.signal});
         if(text.length<200||/Request Timeout|error code/i.test(text.slice(0,200)))throw new Error("代理超时");
         if(validate&&!validate(text))throw new Error("内容不完整");
         return text;
@@ -390,7 +426,7 @@ const Net={
         abortAll();
         if(signal)signal.removeEventListener("abort",abortAll);
       }
-      if(round===0){if(onRetry)onRetry(1);await sleep(450)}
+      if(round+1<rounds){if(onRetry)onRetry(round+1);await sleep(350)}
     }
     throw lastErr||new Error("网络失败");
   }
@@ -455,51 +491,81 @@ const YouTubeSource={
   _instances:null,
   _instancesAt:0,
   _instancePromise:null,
+  _warmOrigins:new Set(),
   _matchPending:new Map(),
   _fmtPending:new Map(),
-  async instances(){
-    const now=Date.now();
-    const ttl=this._instances&&this._instances.length>1?5*60*1000:60*1000;
-    if(this._instances&&now-this._instancesAt<ttl)return this._instances;
-    if(this._instancePromise)return this._instancePromise;
-    const fallback=["https://yt.chocolatemoo53.com"];
-    this._instancePromise=(async()=>{
-      try{
-        const text=await Net.fetchTimeout("https://api.invidious.io/instances.json",2500);
-        const data=JSON.parse(text);
-        const list=Array.isArray(data)
-          ?data.filter(([,info])=>info&&info.type==="https"&&info.api&&info.cors)
-            .map(([,info])=>String(info.uri||"").replace(/\/$/,"")).filter(Boolean)
-          :[];
-        return [...new Set([...fallback,...list])].slice(0,8);
-      }catch(e){return fallback}
-    })();
-    try{
-      this._instances=await this._instancePromise;
-      this._instancesAt=Date.now();
-      return this._instances;
-    }finally{
-      this._instancePromise=null;
+  warmOrigins(bases){
+    if(typeof document==="undefined"||!document.head)return;
+    for(const base of (bases||[]).slice(0,4)){
+      const origin=String(base||"").replace(/\/$/,"");
+      if(!origin||this._warmOrigins.has(origin))continue;
+      this._warmOrigins.add(origin);
+      const link=document.createElement("link");
+      link.rel="preconnect";link.href=origin;link.crossOrigin="anonymous";
+      document.head.appendChild(link);
     }
+  },
+  instances(){
+    const fallback=["https://yt.chocolatemoo53.com"];
+    const current=Array.isArray(this._instances)&&this._instances.length
+      ?this._instances:fallback;
+    const now=Date.now();
+    const ttl=current.length>1?5*60*1000:60*1000;
+    if(!this._instancePromise&&now-this._instancesAt>=ttl){
+      this._instancePromise=(async()=>{
+        try{
+          const text=await Net.fetchTimeout("https://api.invidious.io/instances.json",2500);
+          const data=JSON.parse(text);
+          const list=Array.isArray(data)
+            ?data.filter(([,info])=>info&&info.type==="https"&&info.api&&info.cors)
+              .map(([,info])=>String(info.uri||"").replace(/\/$/,"")).filter(Boolean)
+            :[];
+          this._instances=[...new Set([...fallback,...list])].slice(0,8);
+          this.warmOrigins(this._instances);
+        }catch(e){
+          if(!Array.isArray(this._instances)||!this._instances.length)this._instances=fallback;
+        }
+        this._instancesAt=Date.now();
+        return this._instances;
+      })().finally(()=>{this._instancePromise=null});
+    }
+    /* Serve cached/fallback instances immediately. Discovery refreshes in
+       the background and can join the same request in raceApi(). */
+    return current.slice();
   },
   async raceApi(path,transform,timeout=5000,signal=null){
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
-    const bases=(await this.instances()).slice(0,4);
-    const controllers=bases.map(()=>new AbortController());
+    const initialBases=this.instances().slice(0,4);
+    const discovery=this._instancePromise;
+    const controllers=[];
+    let raceSettled=false;
     const abortAll=()=>controllers.forEach(controller=>controller.abort());
-    if(signal&&signal.aborted){abortAll();throw new DOMException("Aborted","AbortError")}
+    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     if(signal)signal.addEventListener("abort",abortAll,{once:true});
-    try{
-      return await Promise.any(bases.map(async(base,index)=>{
-        const text=await Net.fetchTimeout(base+path,timeout,{signal:controllers[index].signal});
-        const value=transform(JSON.parse(text));
-        if(value==null)throw new Error("音源实例没有返回可用数据");
-        return value;
+    const attempt=async base=>{
+      if(raceSettled||signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      const controller=new AbortController();controllers.push(controller);
+      const text=await Net.fetchTimeout(base+path,timeout,{signal:controller.signal});
+      const value=transform(JSON.parse(text));
+      if(value==null)throw new Error("音源实例没有返回可用数据");
+      return value;
+    };
+    const requests=initialBases.map(attempt);
+    if(discovery){
+      requests.push(discovery.then(refreshed=>{
+        if(raceSettled||signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+        const extra=(refreshed||[]).filter(base=>!initialBases.includes(base)).slice(0,4);
+        if(!extra.length)throw new Error("没有新的音源实例");
+        return Promise.any(extra.map(attempt));
       }));
+    }
+    try{
+      return await Promise.any(requests);
     }catch(e){
       if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       throw e.errors&&e.errors.length?e.errors[0]:e;
     }finally{
+      raceSettled=true;
       abortAll();
       if(signal)signal.removeEventListener("abort",abortAll);
     }
@@ -521,7 +587,7 @@ const YouTubeSource={
       if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
       const html=await Net.viaProxy(
         "https://www.youtube.com/results?search_query="+encodeURIComponent(query),
-        {validate:t=>t.includes("ytInitialData"),onRetry,signal});
+        {validate:t=>t.includes("ytInitialData"),onRetry,signal,timeoutMs:4200,rounds:1,parallel:1});
       const data=this.extractInitialData(html);
       const vids=this.collectVideos(data);
       const seen=new Set(),uniq=[];
@@ -638,6 +704,243 @@ const YouTubeSource={
   }
 };
 
+const NavidromeSource={
+  name:"Navidrome / OpenSubsonic",
+  config(){return S.sourceSettings||{}},
+  configured(){const c=this.config();return !!(c.baseUrl&&c.apiKey)},
+  baseUrl(){return String(this.config().baseUrl||"").trim().replace(/\/+$/,"")},
+  async request(endpoint,params={},timeout=6500,signal=null){
+    const c=this.config();
+    if(!c.baseUrl||!c.apiKey)throw new Error("请先配置 Navidrome 服务器和 API Key");
+    const q=new URLSearchParams({v:"1.16.1",c:"MyMusic",f:"json",apiKey:c.apiKey,...params});
+    const url=this.baseUrl()+"/rest/"+endpoint+".view?"+q.toString();
+    const raw=await Net.fetchTimeout(url,timeout,{signal});
+    let data;
+    try{data=JSON.parse(raw)}catch(e){throw new Error("服务器返回的不是有效 JSON")}
+    const response=data["subsonic-response"];
+    if(!response||response.status!=="ok"){
+      const code=response&&response.error&&response.error.code;
+      throw new Error(code===40||code===44?"Navidrome API Key 无效或已被限制":(response?.error?.message||"Navidrome 请求失败"));
+    }
+    return response;
+  },
+  async test(){
+    const r=await this.request("ping",{});
+    return r.type||"Subsonic";
+  },
+  async search(query,{signal}={}){
+    const r=await this.request("search3",{query:String(query||"").trim(),songCount:"20",albumCount:"0",artistCount:"0"},7500,signal);
+    const songs=r.searchResult3?.song||[];
+    return songs.map(song=>{
+      const suffix=String(song.suffix||song.contentType||"").split("/").pop().toLowerCase();
+      const id=String(song.id||"");
+      const cover=song.coverArt?this.baseUrl()+"/rest/getCoverArt.view?"+new URLSearchParams({
+        v:"1.16.1",c:"MyMusic",f:"json",apiKey:this.config().apiKey,id:String(song.coverArt),size:"500"
+      }).toString():"";
+      const streamUrl=this.baseUrl()+"/rest/stream.view?"+new URLSearchParams({
+        v:"1.16.1",c:"MyMusic",f:"json",apiKey:this.config().apiKey,id
+      }).toString();
+      return{
+        uri:"navidrome:"+id,id,providerId:"navidrome",sourceLabel:"个人音乐库",
+        title:song.title||"未知歌曲",artist:song.artist||"未知歌手",
+        album:song.album||"",durationMs:Number(song.duration||0)*1000,
+        cover,streamUrl,suffix,bitRate:Number(song.bitRate||0),
+        sampleRate:Number(song.samplingRate||0),channels:Number(song.channelCount||0),
+        isLocalLibrary:true
+      };
+    });
+  }
+};
+
+const MusicSources={
+  providers:[],
+  register(provider){
+    if(!provider||!provider.id||typeof provider.search!=="function")throw new Error("无效的音乐源适配器");
+    this.providers=this.providers.filter(p=>p.id!==provider.id);
+    this.providers.push(provider);
+    return provider;
+  },
+  get(id){return this.providers.find(p=>p.id===id)||null},
+  unregister(id){this.providers=this.providers.filter(p=>p.id!==id)},
+  async search(query,options={}){
+    const active=this.providers.filter(p=>typeof p.enabled!=="function"||p.enabled());
+    const finished=[],failures=[];
+    let pending=active.length;
+    const snapshot=()=>({tracks:finished.flatMap(entry=>entry.tracks),failures:failures.slice(),pending});
+    const notify=()=>{if(typeof options.onUpdate==="function"){try{options.onUpdate(snapshot())}catch(e){}}};
+    notify();
+    await Promise.all(active.map(async provider=>{
+      try{
+        if(options.signal&&options.signal.aborted)throw new DOMException("Aborted","AbortError");
+        const found=await provider.search(query,options);
+        if(options.signal&&options.signal.aborted)return;
+        const tracks=(found||[]).map(track=>({...track,
+          providerId:track.providerId||provider.id,
+          sourceLabel:track.sourceLabel||provider.name||provider.id}));
+        finished.push({providerId:provider.id,tracks});
+      }catch(error){
+        if(!(options.signal&&options.signal.aborted)){
+          const failure=error instanceof Error?error:new Error(String(error));
+          failure.providerId=provider.id;failures.push(failure);
+        }
+      }finally{pending=Math.max(0,pending-1);notify()}
+    }));
+    return snapshot();
+  }
+};
+MusicSources.register({
+  id:"youtube",name:"YouTube / Invidious",
+  enabled:()=>true,
+  async search(query,{signal,onFallback}={}){
+    const vids=await YouTubeSource.search(query+" official audio",
+      onFallback?()=>onFallback("youtube"):null,{signal});
+    return vids.map(v=>{
+      let title=v.title.replace(/\s*[([](official|lyrics?|audio|video|music video|visualizer|hd|4k|mv)[^)\]]*[)\]]/gi,"").trim();
+      let artist=(v.channel||"").replace(/\s*-\s*Topic$/i,"").replace(/VEVO$/i,"").trim();
+      const dash=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+      if(dash){artist=dash[1].trim();title=dash[2].trim()}
+      return{title,artist,durationMs:v.seconds*1000,videoId:v.videoId,
+        providerId:"youtube",sourceLabel:"YouTube",
+        cover:"https://i.ytimg.com/vi/"+encodeURIComponent(v.videoId)+"/hqdefault.jpg"};
+    });
+  }
+});
+MusicSources.register({
+  id:"navidrome",name:"Navidrome / OpenSubsonic",
+  enabled:()=>NavidromeSource.configured(),
+  search:(query,options)=>NavidromeSource.search(query,options)
+});
+const AudiusSource={
+  id:"audius",name:"Audius 开放音乐",
+  enabled:()=>true,
+  async request(path,timeout=6500,signal=null){
+    const key=String(S.audiusSettings?.apiKey||"").trim();
+    const headers=key?{"x-api-key":key}:{};
+    const raw=await Net.fetchTimeout("https://api.audius.co/v1"+path,timeout,{headers,signal});
+    let payload;
+    try{payload=JSON.parse(raw)}catch(e){throw new Error("Audius 返回数据格式异常")}
+    if(payload.error)throw new Error(payload.error||"Audius 请求失败");
+    return payload.data;
+  },
+  async search(query,{signal}={}){
+    const data=await this.request("/tracks/search?query="+encodeURIComponent(query)+"&limit=20",6500,signal);
+    if(!Array.isArray(data))throw new Error("Audius 搜索结果格式异常");
+    return data.filter(t=>t&&t.id&&t.title&&t.is_streamable!==false).map(t=>{
+      const artwork=t.artwork||{};
+      const cover=artwork["480x480"]||artwork["150x150"]||artwork["1000x1000"]||"";
+      const id=String(t.id);
+      return{
+        uri:"audius:"+id,id,providerId:"audius",sourceLabel:"Audius",
+        title:t.title,artist:t.user?.name||t.user?.handle||"独立音乐人",
+        album:t.playlist_name||"",durationMs:Number(t.duration||0)*1000,
+        cover,streamUrl:"https://api.audius.co/v1/tracks/"+encodeURIComponent(id)+"/stream",
+        suffix:"mp3",bitRate:0,isOpenCatalog:true,
+        license:t.license||"",permalink:t.permalink||""
+      };
+    });
+  }
+};
+
+MusicSources.register(AudiusSource);
+
+function mapMusicFreeItem(item,record){
+  if(!item||typeof item!=="object")return null;
+  const id=String(item.id||item.mid||item.musicId||"");
+  const title=String(item.title||item.name||"").trim();
+  if(!id||!title)return null;
+  const artist=Array.isArray(item.artist)
+    ?item.artist.map(a=>typeof a==="string"?a:(a&&a.name)||"").filter(Boolean).join(", ")
+    :String(item.artist||item.singer||item.author||"未知歌手");
+  const artwork=String(item.artwork||item.cover||item.coverUrl||item.pic||"");
+  const duration=Number(item.duration||item.durationSeconds||0);
+  return{
+    uri:"musicfree:"+record.platform+":"+id,id,pluginPlatform:record.platform,
+    pluginItem:Object.assign({},item,{platform:item.platform||record.platform,id:id}),
+    providerId:"musicfree:"+record.platform,
+    sourceLabel:"插件 · "+(record.name||record.platform),
+    title:title,artist:artist||"未知歌手",
+    album:String(item.album||item.albumName||""),
+    durationMs:duration>0?duration*1000:Number(item.durationMs||0),
+    cover:artwork
+  };
+}
+
+function registerMusicFreeProvider(record){
+  if(!record||!record.platform)return;
+  MusicFreePluginRuntime.register(record);
+  const providerId="musicfree:"+record.platform;
+  MusicSources.unregister(providerId);
+  MusicSources.register({
+    id:providerId,name:"插件 · "+(record.name||record.platform),
+    enabled:()=>record.enabled!==false,
+    async search(query,{signal}={}){
+      const result=await MusicFreePluginRuntime.call(record.platform,"search",[query,1,"music"],{signal,timeoutMs:18000});
+      const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
+      return items.map(item=>mapMusicFreeItem(item,record)).filter(Boolean);
+    }
+  });
+}
+
+function registerSavedMusicFreePlugins(){
+  S.musicFreePlugins.forEach(registerMusicFreeProvider);
+}
+
+function renderMusicFreePluginList(){
+  const host=$("#mf-plugin-list");
+  if(!host)return;
+  host.innerHTML=S.musicFreePlugins.length?S.musicFreePlugins.map(record=>
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 0;border-top:1px solid #333">'+
+      '<div style="min-width:0"><b style="font-size:13px">'+esc(record.name||record.platform)+'</b>'+
+      '<div class="help" style="margin:2px 0 0">'+esc(record.platform)+' · '+esc((record.hosts||[]).length+' 个授权域名')+'</div></div>'+
+      '<button class="btn btn-outline" style="padding:7px 12px;font-size:12px;flex:none" data-mf-remove="'+esc(record.platform)+'">移除</button>'+
+    '</div>').join(""):'<p class="help">暂时没有安装 MusicFree 插件。</p>';
+}
+
+async function resolveMusicFreeMedia(track,signal){
+  const platform=track.pluginPlatform;
+  const item=track.pluginItem||{};
+  const embedded=item.source&&typeof item.source==="object"?item.source:{};
+  const qualities=["super","high","standard","low"];
+  let media=null;
+  for(const quality of qualities){
+    const value=embedded[quality];
+    if(value&&((typeof value==="string"&&value)||(typeof value==="object"&&value.url))){
+      media=typeof value==="string"?{url:value}:value;break;
+    }
+  }
+  if(!media&&item.url)media={url:item.url};
+  if(!media){
+    const plugin=MusicFreePluginRuntime.get(platform);
+    if(!plugin||!Array.isArray(plugin.methods)||!plugin.methods.includes("getMediaSource"))
+      throw new Error("该插件没有实现 getMediaSource，无法提供在线播放地址");
+    let lastError=null;
+    for(const quality of qualities){
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      try{
+        const value=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,quality],{signal,timeoutMs:9000});
+        const candidate=typeof value==="string"?{url:value}:value;
+        if(candidate&&candidate.url){media=candidate;break}
+      }catch(error){
+        if(signal&&signal.aborted)throw error;
+        lastError=error;
+      }
+    }
+    if(!media&&lastError)throw new Error("插件音源解析失败："+(lastError.message||"请检查插件兼容性"));
+  }
+  if(!media||!media.url)throw new Error("插件没有返回可播放音频地址");
+  if(media.headers&&Object.keys(media.headers).length)
+    throw new Error("该插件要求自定义音频请求头，当前浏览器播放器无法安全附加");
+  if(media.userAgent)throw new Error("该插件要求自定义 User-Agent，浏览器不支持");
+  let url;
+  try{url=new URL(media.url)}catch(e){throw new Error("插件返回的播放地址无效")}
+  if(url.protocol!=="https:")throw new Error("插件返回的音频地址不是 HTTPS，浏览器已阻止");
+  if(!MusicFreePluginRuntime.authorizePlaybackUrl(platform,url.href))
+    throw new Error("音频地址域名未获授权，已取消播放");
+  const suffix=url.pathname.split(".").pop().toLowerCase();
+  const codec=({mp3:"MP3",flac:"FLAC",m4a:"AAC",aac:"AAC",opus:"OPUS",ogg:"OGG",wav:"WAV",webm:"WEBM"})[suffix]||"音频";
+  return{url:url.href,bitrate:0,codec:codec,container:suffix};
+}
+
 const LyricsSource={
   async get(track){
     const artist=(track.artist||"").split(",")[0].trim();
@@ -671,7 +974,7 @@ const ICON={
   heart:f=>`<svg viewBox="0 0 24 24" fill="${f?"#1ed760":"none"}" stroke="${f?"#1ed760":"#fff"}" stroke-width="2"><path d="M12 20.5S3.5 15.4 3.5 9.6A4.6 4.6 0 0 1 12 6.7a4.6 4.6 0 0 1 8.5 2.9c0 5.8-8.5 10.9-8.5 10.9z"/></svg>`
 };
 let ytPlayer=null,ytReady=false,playerState=-1;
-let playMode=null,playSeq=0,qualityLabel="",trackLoading=false; /* playMode: "audio" | "yt" */
+let playMode=null,playSeq=0,qualityLabel="",trackLoading=false,currentProviderId="youtube"; /* playMode: "audio" | "yt" */
 let audioEl=document.getElementById("audio-el");
 let nextAudioEl=document.getElementById("audio-next");
 function setQuality(label,hq){qualityLabel=label;const el=$("#np-quality");el.textContent=label;el.classList.toggle("hq",!!hq)}
@@ -723,6 +1026,11 @@ function armPlaybackWatchdog(mode,id,timeout=16000){
 }
 function retryAudioSource(id,startAt,seq){
   if(seq!==playSeq||playMode!=="audio"||currentVideoId!==id||audioRetryPending)return;
+  if(currentProviderId==="navidrome"||currentProviderId==="audius"||currentProviderId==="musicfree"){
+    clearPlaybackWatchdog();setTrackLoading(false);
+    toast(currentProviderId==="audius"?"Audius 这首曲目暂时无法播放":currentProviderId==="musicfree"?"第三方插件音源无法播放，正在切换下一首":"个人音乐库连接失败，请检查服务器状态或网络",3600);
+    nextTrack(true);return;
+  }
   audioRetryPending=true;
   clearPlaybackWatchdog();
   if(!audioEl.dataset.localTried){
@@ -794,7 +1102,7 @@ function unlockAudio(){
 document.addEventListener("pointerdown",unlockAudio,{once:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
-let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1;
+let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1,preloadController=null;
 
 let ytScriptLoading=false;
 function loadYT(){
@@ -927,6 +1235,7 @@ let pendingVideo=null;
    this browser reports as playable (Opus/Vorbis/AAC), then fall back
    to the YouTube iframe. In MV mode, play the visible video instead. */
 async function playVideoId(id,{startAt=0}={}){
+  currentProviderId="youtube";
   currentVideoId=id;const seq=++playSeq;clearPlaybackWatchdog();audioRetryPending=false;delete audioEl.dataset.localTried;delete audioEl.dataset.iframeTried;
   setTrackLoading(true,"正在选择设备支持的最佳音质…");
   if($("#np-cover-wrap").classList.contains("mv")){playViaIframe(id,startAt);return}
@@ -963,6 +1272,7 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
 }
 
 function invalidatePreload(){
+  if(preloadController){preloadController.abort();preloadController=null}
   preloadState=null;plannedNextIndex=-1;preloadPendingKey="";
   if(nextAudioEl){try{nextAudioEl.pause();nextAudioEl.removeAttribute("src");nextAudioEl.load()}catch(e){}}
 }
@@ -985,18 +1295,30 @@ async function preloadNextTrack(){
   if(next<0||next>=queue.length||next===qIndex){next=computeNextIndex();plannedNextIndex=next}
   if(next<0)return;
   const track=queue[next];
-  if(!track||trackKey(track)===trackKey(currentTrack))return;
+  if(!track||trackKey(track)===trackKey(currentTrack)||String(track.providerId||"").startsWith("musicfree:"))return;
   const key=trackKey(track);
   if(preloadState&&preloadState.index===next&&preloadState.key===key)return;
   if(preloadPendingKey===key)return;
+  if(preloadController)preloadController.abort();
+  const controller=new AbortController();
+  preloadController=controller;
   preloadPendingKey=key;
   const seqAtStart=matchSeq;
   try{
-    const videoId=await resolveTrack(track,{silent:true});
-    if(!videoId||seqAtStart!==matchSeq||plannedNextIndex!==next)return;
-    const fmt=await YouTubeSource.audioFormat(videoId);
-    if(seqAtStart!==matchSeq||plannedNextIndex!==next||!queue[next]||trackKey(queue[next])!==key)return;
-    preloadState={index:next,key,videoId,fmt,ready:false,expiresAt:Date.now()+3.5*60*1000};
+    let videoId="",fmt=null;
+    const providerId=String(track.providerId||"youtube");
+    if((providerId==="navidrome"||providerId==="audius")&&track.streamUrl){
+      videoId=providerId+":"+String(track.id||track.uri);
+      const suffix=String(track.suffix||"").toUpperCase();
+      fmt={url:track.streamUrl,bitrate:track.bitRate?track.bitRate*1000:0,codec:suffix||"原始音频",container:suffix};
+    }else{
+      videoId=await resolveTrack(track,{silent:true,signal:controller.signal});
+      if(!videoId||controller.signal.aborted||seqAtStart!==matchSeq)return;
+      fmt=await YouTubeSource.audioFormat(videoId);
+    }
+    if(controller.signal.aborted||seqAtStart!==matchSeq||plannedNextIndex!==next||
+       !queue[next]||trackKey(queue[next])!==key)return;
+    preloadState={index:next,key,videoId,fmt,providerId,ready:false,expiresAt:Date.now()+3.5*60*1000};
     upgradeCover(track);
     const el=nextAudioEl;
     el.preload="auto";el.src=fmt.url;
@@ -1006,7 +1328,10 @@ async function preloadNextTrack(){
     try{el.load()}catch(e){}
   }catch(e){
     /* Playback still resolves normally when the user reaches this track. */
-  }finally{if(preloadPendingKey===key)preloadPendingKey=""}
+  }finally{
+    if(preloadController===controller)preloadController=null;
+    if(preloadPendingKey===key)preloadPendingKey="";
+  }
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
@@ -1030,13 +1355,45 @@ async function playAt(index,{fromHistory=false}={}){
     preloadState.key===trackKey(currentTrack)&&preloadState.expiresAt>Date.now()&&
     !$("#np-cover-wrap").classList.contains("mv"))?preloadState:null;
   if(pre){
-    preloadState=null;plannedNextIndex=-1;
-    playSeq++;currentVideoId=pre.videoId;
+    preloadState=null;preloadController=null;plannedNextIndex=-1;
+    playSeq++;currentProviderId=pre.providerId||"youtube";currentVideoId=pre.videoId;
     delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
     startAudio(pre.fmt,pre.videoId,0,nextAudioEl);
     return;
   }
   invalidatePreload();
+  if(String(currentTrack.providerId||"").startsWith("musicfree:")){
+    currentProviderId="musicfree";
+    currentVideoId=currentTrack.uri;
+    setTrackLoading(true,"正在解析第三方插件音源…");
+    try{
+      const fmt=await resolveMusicFreeMedia(currentTrack,matchController.signal);
+      if(seq!==matchSeq||matchController.signal.aborted)return;
+      startAudio(fmt,currentVideoId,0);
+    }catch(error){
+      if(seq!==matchSeq||matchController.signal.aborted)return;
+      setTrackLoading(false);
+      toast("第三方插件播放失败："+(error.message||"音源不可用"),3600);
+      setTimeout(()=>nextTrack(true),700);
+    }finally{
+      if(activeMatchController===matchController)activeMatchController=null;
+    }
+    return;
+  }
+  if((currentTrack.providerId==="navidrome"||currentTrack.providerId==="audius")&&currentTrack.streamUrl){
+    currentProviderId=currentTrack.providerId;
+    currentVideoId=currentProviderId+":"+String(currentTrack.id||currentTrack.uri);
+    setTrackLoading(true,currentProviderId==="audius"?"正在连接 Audius 开放音源…":"正在连接个人音乐库…");
+    const suffix=String(currentTrack.suffix||"").toUpperCase();
+    startAudio({
+      url:currentTrack.streamUrl,
+      bitrate:currentTrack.bitRate?currentTrack.bitRate*1000:0,
+      codec:suffix||"原始音频",
+      container:suffix
+    },currentVideoId,0);
+    return;
+  }
+  currentProviderId="youtube";
   try{
     const vid=await resolveTrack(currentTrack,{signal:matchController.signal});
     if(seq!==matchSeq||matchController.signal.aborted)return;
@@ -1245,7 +1602,7 @@ function trackRow(t,i,ctx){
   const playing=currentTrack&&trackKey(currentTrack)===trackKey(t);
   return `<div class="track ${playing?"playing":""}" data-ctx="${ctx}" data-i="${i}" data-key="${esc(trackKey(t))}">
     ${coverImg(t)}
-    <div class="meta"><div class="tt">${esc(t.title)}</div><div class="ta">${esc(t.artist||"未知歌手")}</div></div>
+    <div class="meta"><div class="tt">${esc(t.title)}</div><div class="ta">${esc(t.artist||"未知歌手")}${t.sourceLabel?" · "+esc(t.sourceLabel):""}</div></div>
     <span class="bars"><i></i><i></i><i></i></span>
     <span class="dur">${t.durationMs?fmtDur(t.durationMs):""}</span>
     <button class="more" data-more="${ctx}:${i}">···</button></div>`;
@@ -1446,6 +1803,46 @@ function openSheet(title,sub,items){
   $$("#sheet [data-sheet]").forEach(el=>el.onclick=()=>{closeSheet();items[+el.dataset.sheet].fn()});
 }
 function closeSheet(){$("#sheet").classList.remove("on");$("#sheet-mask").classList.remove("on")}
+let musicFreePermissionFinish=null,musicFreeInstallFinish=null;
+let musicFreePermissionQueue=Promise.resolve();
+function musicFreeAskPermission(pluginName,hostName){
+  const ask=()=>new Promise(resolve=>{
+    let settled=false,timer=null;
+    const finish=allowed=>{
+      if(settled)return;settled=true;
+      if(timer)clearTimeout(timer);
+      if(musicFreePermissionFinish===finish)musicFreePermissionFinish=null;
+      closeSheet();resolve(!!allowed);
+    };
+    musicFreePermissionFinish=finish;
+    timer=setTimeout(()=>finish(false),22000);
+    openSheet("插件网络权限",String(pluginName||"MusicFree 插件")+" 请求访问以下 HTTPS 域名：\n"+hostName+
+      "\n\n插件会把搜索词或歌曲信息发送到该域名。只允许可信的公开服务。",
+      [{label:"允许访问此域名",fn:()=>finish(true)},
+       {label:"拒绝访问",danger:true,fn:()=>finish(false)}]);
+  });
+  const pending=musicFreePermissionQueue.then(ask,ask);
+  musicFreePermissionQueue=pending.then(()=>undefined,()=>undefined);
+  return pending;
+}
+function musicFreeConfirmInstall(url,hash,hosts){
+  return new Promise(resolve=>{
+    let settled=false;
+    const finish=accepted=>{
+      if(settled)return;settled=true;
+      if(musicFreeInstallFinish===finish)musicFreeInstallFinish=null;
+      closeSheet();resolve(!!accepted);
+    };
+    musicFreeInstallFinish=finish;
+    const hostList=(hosts&&hosts.length?hosts:["暂未检测到静态域名，后续请求会逐个询问"]).join("\n");
+    openSheet("安装 MusicFree 插件",
+      "来源："+url+"\nSHA-256："+hash+"\n\n预检域名：\n"+hostList+
+      "\n\n插件会在隔离 Worker 中运行。只安装你信任的源码。",
+      [{label:"安装并运行",fn:()=>finish(true)},
+       {label:"取消",danger:true,fn:()=>finish(false)}]);
+  });
+}
+window.__musicFreeAskPermission=musicFreeAskPermission;
 function openTrackMenu(track,ctx,index){
   const items=[
     {label:isFav(track)?"取消收藏":"收藏到喜欢的歌曲",fn:()=>toggleFav(track)},
@@ -1485,29 +1882,33 @@ async function doSearch(q){
   searchController=new AbortController();
   const controller=searchController,seq=++searchSeq;
   showView("search");$("#search-q").value=q;
-  $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在搜索并筛选匹配结果…</p>';
-  try{
-    const vids=await YouTubeSource.search(q+" official audio",
-      ()=>{if(seq===searchSeq)$("#search-results").innerHTML=
-        '<p class="sub" style="padding:14px 4px">正在切换备用搜索源…</p>'},
-      {signal:controller.signal});
+  $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在并行搜索可用音源…</p>';
+  const renderSnapshot=snapshot=>{
     if(seq!==searchSeq||controller.signal.aborted)return;
-    searchTracks=vids.map(v=>{
-      let title=v.title.replace(/\s*[([](official|lyrics?|audio|video|music video|visualizer|hd|4k|mv)[^)\]]*[)\]]/gi,"").trim();
-      let artist=(v.channel||"").replace(/\s*-\s*Topic$/i,"").replace(/VEVO$/i,"").trim();
-      const dash=title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-      if(dash){artist=dash[1].trim();title=dash[2].trim()}
-      return{title,artist,durationMs:v.seconds*1000,videoId:v.videoId,
-        cover:"https://i.ytimg.com/vi/"+encodeURIComponent(v.videoId)+"/hqdefault.jpg"};
-    });
-    $("#search-results").innerHTML=searchTracks.length
-      ?searchTracks.map((t,i)=>trackRow(t,i,"search")).join("")
-      :'<div class="empty"><div class="big">没搜到</div><p>换个关键词试试。</p></div>';
-    bindTrackRows($("#search-results"),searchTracks,"搜索");
-  }catch(e){
-    if(seq!==searchSeq||controller.signal.aborted)return;
-    $("#search-results").innerHTML='<div class="empty"><div class="big">搜索失败</div><p>当前搜索源暂时不可用，请稍后重试。<br>（'+esc(e.message)+'）</p></div>';
-  }
+    searchTracks=snapshot.tracks.slice();
+    if(searchTracks.length){
+      $("#search-results").innerHTML=(snapshot.pending>0?
+        '<p class="sub" style="padding:4px 4px 10px">已显示可用结果，仍在搜索其他音源…</p>':
+        (snapshot.failures.length?'<p class="sub" style="padding:4px 4px 10px">部分音源暂时不可用，已显示可用来源。</p>':""))+
+        searchTracks.map((t,i)=>trackRow(t,i,"search")).join("");
+      bindTrackRows($("#search-results"),searchTracks,"搜索");
+    }else if(snapshot.pending>0){
+      $("#search-results").innerHTML='<p class="sub" style="padding:14px 4px">正在连接可用音源…</p>';
+    }else{
+      const reason=snapshot.failures[0];
+      $("#search-results").innerHTML='<div class="empty"><div class="big">'+
+        (NavidromeSource.configured()||S.musicFreePlugins.length?"搜索源暂时不可用":"没搜到")+
+        '</div><p>'+esc(reason?.message||"换个关键词试试。")+'</p></div>';
+    }
+  };
+  const result=await MusicSources.search(q,{
+    signal:controller.signal,
+    onUpdate:renderSnapshot,
+    onFallback:()=>{if(seq===searchSeq)$("#search-results").innerHTML=
+      '<p class="sub" style="padding:14px 4px">正在切换 YouTube 备用节点…</p>'}
+  });
+  if(seq!==searchSeq||controller.signal.aborted)return;
+  renderSnapshot(result);
 }
 /* import */
 async function doImport(){
@@ -1548,6 +1949,81 @@ function init(){
   $$(".tab").forEach(t=>t.onclick=()=>showView(t.dataset.tab));
   $("#import-btn").onclick=doImport;
   $("#import-url").addEventListener("keydown",e=>{if(e.key==="Enter")doImport()});
+  $("#nd-url").value=S.sourceSettings.baseUrl||"";
+  $("#nd-key").value=S.sourceSettings.apiKey||"";
+  $("#audius-key").value=S.audiusSettings.apiKey||"";
+  $("#audius-status").textContent=S.audiusSettings.apiKey?"Audius API Key 已保存在当前设备。":"开放目录已启用；可不填写 API Key 使用较低速率的公开读取。";
+  $("#audius-save").onclick=()=>{
+    S.audiusSettings={apiKey:$("#audius-key").value.trim()};
+    save();
+    $("#audius-status").textContent=S.audiusSettings.apiKey?"Audius API Key 已保存在当前设备。":"已清除 API Key，继续使用公开读取。";
+    toast("Audius 设置已保存");
+  };
+  registerSavedMusicFreePlugins();
+  renderMusicFreePluginList();
+  window.addEventListener("musicfree-plugin-host-granted",event=>{
+    const detail=event.detail||{};
+    const record=S.musicFreePlugins.find(item=>item.platform===detail.platform);
+    if(record&&detail.host&&!record.hosts.includes(detail.host)){
+      record.hosts.push(detail.host);save();renderMusicFreePluginList();
+    }
+  });
+  const mfPresets={
+    maoerfm:"https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/maoerfm/index.js",
+    yinyuetai:"https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/yinyuetai/index.js"
+  };
+  $("#mf-preset-maoerfm").onclick=()=>{$("#mf-plugin-url").value=mfPresets.maoerfm;$("#mf-plugin-add").click()};
+  $("#mf-preset-yinyuetai").onclick=()=>{$("#mf-plugin-url").value=mfPresets.yinyuetai;$("#mf-plugin-add").click()};
+  $("#mf-plugin-add").onclick=async()=>{
+    const button=$("#mf-plugin-add"),status=$("#mf-plugin-status");
+    const url=$("#mf-plugin-url").value.trim();
+    if(!url){toast("先粘贴插件 JS 地址");return}
+    button.disabled=true;status.textContent="正在下载并检查插件源码…";
+    try{
+      const prepared=await MusicFreePluginRuntime.prepare(url);
+      const accepted=await musicFreeConfirmInstall(url,prepared.hash,prepared.hosts);
+      if(!accepted){status.textContent="已取消导入。";return}
+      const record=await MusicFreePluginRuntime.activate(prepared);
+      const saved={
+        platform:record.platform,url:record.url,hash:record.hash,hosts:record.hosts,
+        name:record.name,version:record.version,author:record.author,description:record.description,
+        methods:record.methods,enabled:true
+      };
+      S.musicFreePlugins=S.musicFreePlugins.filter(item=>item.platform!==saved.platform);
+      S.musicFreePlugins.push(saved);save();
+      registerMusicFreeProvider(saved);renderMusicFreePluginList();
+      $("#mf-plugin-url").value="";
+      status.textContent="已安装："+saved.name+"（"+saved.platform+"）。源码有更新时需要重新审核。";
+      toast("MusicFree 插件已接入搜索");
+    }catch(error){
+      status.textContent="导入失败："+(error.message||"未知错误");
+      toast("插件导入失败："+(error.message||"未知错误"),4200);
+    }finally{button.disabled=false}
+  };
+  $("#mf-plugin-list").onclick=e=>{
+    const button=e.target.closest("[data-mf-remove]");
+    if(!button)return;
+    const platform=button.dataset.mfRemove;
+    MusicFreePluginRuntime.remove(platform);
+    MusicSources.unregister("musicfree:"+platform);
+    S.musicFreePlugins=S.musicFreePlugins.filter(item=>item.platform!==platform);
+    save();renderMusicFreePluginList();toast("已移除插件："+platform);
+  };
+  $("#nd-status").textContent=NavidromeSource.configured()?"已配置 Navidrome / OpenSubsonic。":"未配置。";
+  $("#nd-save").onclick=()=>{
+    S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\/+$/,""),apiKey:$("#nd-key").value.trim()};
+    save();
+    $("#nd-status").textContent=NavidromeSource.configured()?"已保存在当前设备。":"请填写服务器地址和 API Key。";
+    toast(NavidromeSource.configured()?"音源配置已保存":"配置未完整");
+  };
+  $("#nd-test").onclick=async()=>{
+    S.sourceSettings={baseUrl:$("#nd-url").value.trim().replace(/\/+$/,""),apiKey:$("#nd-key").value.trim()};
+    save();
+    if(!NavidromeSource.configured()){toast("请先填写服务器地址和 API Key");return}
+    $("#nd-status").textContent="正在测试连接…";
+    try{const type=await NavidromeSource.test();$("#nd-status").textContent="连接成功："+type;toast("Navidrome 连接成功")}
+    catch(e){$("#nd-status").textContent="连接失败："+e.message;toast("连接失败："+e.message,3600)}
+  };
   $("#paste-btn").onclick=doPasteImport;
   $("#search-btn").onclick=()=>doSearch($("#search-q").value);
   $("#search-q").addEventListener("keydown",e=>{if(e.key==="Enter")doSearch($("#search-q").value)});
@@ -1581,6 +2057,7 @@ function init(){
   $$("[data-close-panel]").forEach(el=>el.onclick=()=>
     el.closest(".panel").classList.remove("on"));
   $("#tool-mv").onclick=e=>{
+    if(currentProviderId!=="youtube"){toast("当前音源不提供 YouTube MV");return}
     const w=$("#np-cover-wrap");
     const toMv=!w.classList.contains("mv");
     w.classList.toggle("mv",toMv);
@@ -1599,8 +2076,15 @@ function init(){
       .concat([{label:"关闭定时",fn:()=>{sleepEndsAt=0;
         $("#tool-sleep").classList.remove("on");$("#sleep-label").textContent="定时";
         toast("定时已关")}}]))};
-  $("#sheet-mask").onclick=closeSheet;
+  $("#sheet-mask").onclick=()=>{
+    closeSheet();
+    if(musicFreePermissionFinish)musicFreePermissionFinish(false);
+    if(musicFreeInstallFinish)musicFreeInstallFinish(false);
+  };
   renderPlaylists();syncPlayButtons();syncModeButtons();
+  /* Discover source instances in the background before the first tap.
+     This method returns cached/fallback hosts synchronously. */
+  YouTubeSource.instances();
   /* restore last queue (paused) */
   if(S.last&&S.last.queue&&S.last.queue.length){
     queue=S.last.queue;qIndex=Math.min(S.last.qIndex||0,queue.length-1);
