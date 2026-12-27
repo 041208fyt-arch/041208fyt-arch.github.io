@@ -240,7 +240,7 @@ body.paused .bars i{animation-play-state:paused}
 }
 #panel-lyrics .lyric-line.past{color:rgba(255,255,255,.32);opacity:.62;transform:scale(.97)}
 #panel-lyrics .lyric-line.future{color:rgba(255,255,255,.62);opacity:.78}
-#panel-lyrics .lyric-line.cur{color:#fff;opacity:1;transform:scale(1);filter:drop-shadow(0 1px 12px rgba(0,0,0,.1))}
+#panel-lyrics .lyric-line.cur{color:var(--lyrics-active-ink,#fff);opacity:1;transform:scale(1);filter:drop-shadow(0 1px 5px rgba(0,0,0,.12))}
 #panel-lyrics .lyric-line:active{opacity:1}
 #panel-lyrics .lyric-plain{max-width:760px;margin:0 auto;white-space:pre-wrap;font-size:17px;line-height:1.9;color:rgba(255,255,255,.84);font-weight:550}
 #panel-lyrics .lyrics-state{max-width:520px;margin:0 auto;padding:18px 0;font-size:16px;line-height:1.65;font-weight:650;color:rgba(255,255,255,.8)}
@@ -2411,12 +2411,16 @@ function applyLyricsTheme(color){
     panel.style.setProperty("--lyrics-bg","#191414");
     panel.style.setProperty("--lyrics-bg-deep","#090909");
     panel.style.setProperty("--lyrics-glow","rgba(90,74,70,.24)");
+    panel.style.setProperty("--lyrics-active-ink","#ffffff");
     return;
   }
   const r=color.r,g=color.g,b=color.b;
+  const linear=c=>{c/=255;return c<=.04045?c/12.92:Math.pow((c+.055)/1.055,2.4)};
+  const luminance=.2126*linear(r)+.7152*linear(g)+.0722*linear(b);
   panel.style.setProperty("--lyrics-bg","rgb("+r+","+g+","+b+")");
-  panel.style.setProperty("--lyrics-bg-deep","rgb("+Math.round(r*.38)+","+Math.round(g*.38)+","+Math.round(b*.38)+")");
-  panel.style.setProperty("--lyrics-glow","rgba("+r+","+g+","+b+",.28)");
+  panel.style.setProperty("--lyrics-bg-deep","rgb("+Math.round(r*.58)+","+Math.round(g*.58)+","+Math.round(b*.58)+")");
+  panel.style.setProperty("--lyrics-glow","rgba("+r+","+g+","+b+",.26)");
+  panel.style.setProperty("--lyrics-active-ink",luminance>.20?"#101510":"#ffffff");
 }
 function rgbToHsl(r,g,b){
   r/=255;g/=255;b/=255;
@@ -2464,7 +2468,7 @@ function getArtworkPalette(image){
     if(!best)return null;
     const raw={r:best.r/best.count,g:best.g/best.count,b:best.b/best.count};
     const hsl=rgbToHsl(raw.r,raw.g,raw.b);
-    return hslToRgb(hsl.h,Math.max(.18,Math.min(.72,hsl.s*.92+.04)),Math.max(.19,Math.min(.37,hsl.l*.72)));
+    return hslToRgb(hsl.h,Math.max(.2,Math.min(.76,hsl.s*.96+.05)),Math.max(.22,Math.min(.49,hsl.l*.88)));
   }catch(error){
     /* Remote artwork without canvas CORS uses Spotify's #191414 fallback. */
     return null;
