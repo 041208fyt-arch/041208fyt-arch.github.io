@@ -1,0 +1,9 @@
+name = "my-music-resolver"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Free plan is plenty for one listener (100k requests/day).
+# MUSIC_KEY is a secret, set it with:
+#   npx wrangler secret put MUSIC_KEY
+# Never commit the real value here.
