@@ -337,25 +337,25 @@ function toggleFav(t){const k=trackKey(t);
 
 /* ============ source adapters (plugin-style, built-in only) ============ */
 const Net={
-  async fetchTimeout(url,ms=20000){const c=new AbortController();const id=setTimeout(()=>c.abort(),ms);
+  async fetchTimeout(url,ms=12000,{signal}={}){
+    const c=new AbortController(),id=setTimeout(()=>c.abort(),ms),abort=()=>c.abort();
+    if(signal){if(signal.aborted)c.abort();else signal.addEventListener("abort",abort,{once:true})}
     try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw new Error("HTTP "+r.status);return await r.text()}
-    finally{clearTimeout(id)}},
-  /* AllOrigins is flaky (~1 in 4 succeeds): race 2 parallel attempts per
-     round, up to 3 rounds, validate content before accepting. */
+    finally{clearTimeout(id);if(signal)signal.removeEventListener("abort",abort)}
+  },
   async viaProxy(url,{validate=null,onRetry=null}={}){
-    const attempt=async()=>{
-      const text=await this.fetchTimeout(
-        "https://api.allorigins.win/raw?url="+encodeURIComponent(url),25000);
-      if(text.length<200||/Request Timeout|error code/i.test(text.slice(0,200)))
-        throw new Error("代理超时");
-      if(validate&&!validate(text))throw new Error("内容不完整");
-      return text;
-    };
-    let lastErr=null;
-    for(let round=0;round<3;round++){
-      try{return await Promise.any([attempt(),attempt()])}
-      catch(e){lastErr=e.errors?e.errors[0]:e;
-        if(round<2){if(onRetry)onRetry(round+1);await sleep(700)}}
+    const target="https://api.allorigins.win/raw?url="+encodeURIComponent(url);let lastErr=null;
+    for(let round=0;round<2;round++){
+      const controllers=[new AbortController(),new AbortController()];
+      const attempt=async controller=>{
+        const text=await this.fetchTimeout(target,12000,{signal:controller.signal});
+        if(text.length<200||/Request Timeout|error code/i.test(text.slice(0,200)))throw new Error("代理超时");
+        if(validate&&!validate(text))throw new Error("内容不完整");return text;
+      };
+      try{return await Promise.any(controllers.map(attempt))}
+      catch(e){lastErr=e.errors&&e.errors.length?e.errors[0]:e}
+      finally{controllers.forEach(controller=>controller.abort())}
+      if(round===0){if(onRetry)onRetry(1);await sleep(450)}
     }
     throw lastErr||new Error("网络失败");
   }
@@ -418,30 +418,53 @@ const YouTubeSource={
     return out;
   },
   _instances:null,
+  _instancePromise:null,
+  _matchPending:new Map(),
+  _fmtPending:new Map(),
   async instances(){
     if(this._instances)return this._instances;
+    if(this._instancePromise)return this._instancePromise;
     const fallback=["https://yt.chocolatemoo53.com"];
-    try{
-      const r=await fetch("https://api.invidious.io/instances.json");
-      const d=await r.json();
-      const list=d.filter(([,i])=>i.type==="https"&&i.api&&i.cors).map(([,i])=>i.uri);
-      this._instances=[...new Set([...fallback,...list])];
-    }catch(e){this._instances=fallback}
+    this._instancePromise=(async()=>{
+      try{
+        const text=await Net.fetchTimeout("https://api.invidious.io/instances.json",4000);
+        const data=JSON.parse(text);
+        const list=Array.isArray(data)
+          ?data.filter(([,info])=>info&&info.type==="https"&&info.api&&info.cors)
+            .map(([,info])=>String(info.uri||"").replace(/\/$/,"")).filter(Boolean)
+          :[];
+        return [...new Set([...fallback,...list])].slice(0,8);
+      }catch(e){return fallback}
+    })();
+    this._instances=await this._instancePromise;
     return this._instances;
   },
-  async searchInvidious(query){
-    for(const base of await this.instances()){
-      try{
-        const text=await Net.fetchTimeout(
-          `${base}/api/v1/search?q=${encodeURIComponent(query)}&type=video`,12000);
-        const d=JSON.parse(text);
-        const vids=d.filter(v=>v.type==="video"&&v.videoId).map(v=>({
-          videoId:v.videoId,title:v.title||"",channel:v.author||"",
-          seconds:v.lengthSeconds||0}));
-        if(vids.length)return vids.slice(0,20);
-      }catch(e){/* try next instance */}
+  async raceApi(path,transform,timeout=8000){
+    const bases=(await this.instances()).slice(0,4);
+    const controllers=bases.map(()=>new AbortController());
+    try{
+      return await Promise.any(bases.map(async(base,index)=>{
+        const text=await Net.fetchTimeout(base+path,timeout,{signal:controllers[index].signal});
+        const value=transform(JSON.parse(text));
+        if(value==null)throw new Error("音源实例没有返回可用数据");
+        return value;
+      }));
+    }catch(e){
+      throw e.errors&&e.errors.length?e.errors[0]:e;
+    }finally{
+      controllers.forEach(controller=>controller.abort());
     }
-    throw new Error("Invidious 无可用实例");
+  },
+  async searchInvidious(query){
+    const path="/api/v1/search?q="+encodeURIComponent(query)+"&type=video";
+    return this.raceApi(path,data=>{
+      if(!Array.isArray(data))throw new Error("搜索结果格式异常");
+      const videos=data.filter(v=>v.type==="video"&&v.videoId).map(v=>({
+        videoId:v.videoId,title:v.title||"",channel:v.author||"",seconds:v.lengthSeconds||0
+      }));
+      if(!videos.length)throw new Error("当前实例没有搜索结果");
+      return videos.slice(0,20);
+    },8000);
   },
   async search(query,onRetry){
     try{return await this.searchInvidious(query)}
@@ -487,34 +510,38 @@ const YouTubeSource={
      cache is memory-only and never persisted. */
   _fmtCache:new Map(),
   pickAudioFormat(data){
-    const isAac=f=>{
-      const type=(f.type||"").toLowerCase();
-      if(type.startsWith("audio/mp4"))return true;
-      return (f.container||"").toLowerCase()==="mp4"&&
-        /mp4a|aac/.test((f.encoding||"").toLowerCase())&&!f.resolution;
-    };
-    const cands=(data.adaptiveFormats||[]).filter(f=>f.url&&isAac(f))
-      .map(f=>({url:f.url,itag:String(f.itag||""),bitrate:parseInt(f.bitrate)||0}))
-      .sort((a,b)=>b.bitrate-a.bitrate);
-    if(cands.length)return cands[0];
-    const muxed=(data.formatStreams||[])
-      .filter(f=>f.url&&(f.type||"").toLowerCase().startsWith("video/mp4"))
-      .map(f=>({url:f.url,itag:String(f.itag||""),bitrate:parseInt(f.bitrate)||0}))
-      .sort((a,b)=>b.bitrate-a.bitrate);
-    return muxed[0]||null;
+    const candidates=(data.adaptiveFormats||[]).filter(f=>{
+      if(!f.url)return false;
+      const type=(f.type||"").toLowerCase(),container=(f.container||"").toLowerCase();
+      const codecMatch=type.match(/codecs=["']?([^;"']+)/i);
+      const codec=codecMatch?codecMatch[1]:(f.encoding||"");
+      const audioOnly=type.startsWith("audio/")||(!f.resolution&&/aac|mp4a/i.test(codec));
+      const mp4Audio=type.startsWith("audio/mp4")||(container==="mp4"&&/aac|mp4a/i.test(codec));
+      return audioOnly&&mp4Audio&&/aac|mp4a/i.test(codec+" "+type);
+    }).map(f=>({
+      url:f.url,itag:String(f.itag||""),
+      bitrate:Number(f.bitrate||f.averageBitrate)||0,
+      codec:"AAC",container:"mp4"
+    })).sort((a,b)=>b.bitrate-a.bitrate);
+    return candidates[0]||null;
   },
   async audioFormat(videoId,{local=false}={}){
     const key=videoId+(local?"|local":"");
-    if(this._fmtCache.has(key))return this._fmtCache.get(key);
-    for(const base of await this.instances()){
-      try{
-        const text=await Net.fetchTimeout(
-          `${base}/api/v1/videos/${videoId}${local?"?local=true":""}`,12000);
-        const fmt=this.pickAudioFormat(JSON.parse(text));
-        if(fmt){this._fmtCache.set(key,fmt);return fmt}
-      }catch(e){/* try next instance */}
-    }
-    throw new Error("没有可用的 AAC 音频流");
+    const cached=this._fmtCache.get(key);
+    if(cached&&cached.expiresAt>Date.now())return cached.format;
+    if(cached)this._fmtCache.delete(key);
+    if(this._fmtPending.has(key))return this._fmtPending.get(key);
+    const path="/api/v1/videos/"+encodeURIComponent(videoId)+(local?"?local=true":"");
+    const pending=this.raceApi(path,data=>{
+      const format=this.pickAudioFormat(data);
+      if(!format)throw new Error("没有独立 AAC 音频流");
+      return format;
+    },8000).then(format=>{
+      this._fmtCache.set(key,{format,expiresAt:Date.now()+4*60*1000});
+      return format;
+    }).finally(()=>this._fmtPending.delete(key));
+    this._fmtPending.set(key,pending);
+    return pending;
   }
 };
 
@@ -602,7 +629,7 @@ function unlockAudio(){
 document.addEventListener("pointerdown",unlockAudio,{once:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0;
-let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0;
+let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="";
 
 function loadYT(){
   if(window.YT&&YT.Player){createPlayer();return}
@@ -611,7 +638,7 @@ function loadYT(){
   window.onYouTubeIframeAPIReady=createPlayer;
 }
 audioEl.volume=S.volume/100;
-audioEl.addEventListener("playing",()=>{if(playMode==="audio")setPlayingUI(true)});
+audioEl.addEventListener("playing",()=>{if(playMode==="audio"){setPlayingUI(true);preloadNextTrack()}});
 audioEl.addEventListener("pause",()=>{if(playMode==="audio")setPlayingUI(false)});
 audioEl.addEventListener("ended",()=>{if(playMode==="audio")onTrackEnded()});
 audioEl.addEventListener("error",()=>{
@@ -629,13 +656,13 @@ audioEl.addEventListener("error",()=>{
 function startAudio(fmt,id,startAt=0){
   playMode="audio";currentVideoId=id;
   if(ytReady&&ytPlayer)try{ytPlayer.pauseVideo()}catch(e){}
-  const kbps=fmt.bitrate?Math.round(fmt.bitrate/1000):128;
-  setQuality(`音质 AAC ${kbps}kbps`,true);
-  audioEl.src=fmt.url;
+  const kbps=fmt.bitrate?Math.round(fmt.bitrate/1000):0;
+  const codec=(fmt.codec||"AAC").toUpperCase();
+  setQuality(kbps?"音质 "+codec+" "+kbps+"kbps":"音频流 "+codec,kbps>=256);
   if(startAt>0)audioEl.addEventListener("loadedmetadata",
     ()=>{try{audioEl.currentTime=startAt}catch(e){}},{once:true});
-  audioEl.play().catch(()=>{
-    setPlayingUI(false);toast("点播放键继续")});
+  audioEl.src=fmt.url;
+  audioEl.play().catch(()=>{setPlayingUI(false);toast("点播放键继续")});
 }
 function playViaIframe(id,startAt=0){
   playMode="yt";currentVideoId=id;
@@ -655,7 +682,7 @@ function createPlayer(){
         if(pendingVideo){ytPlayer.loadVideoById(pendingVideo);pendingVideo=null}},
       onStateChange:e=>{
         if(playMode!=="yt")return;
-        if(e.data===1)try{ytPlayer.setPlaybackQuality("hd1080")}catch(err){}
+        if(e.data===1){try{ytPlayer.setPlaybackQuality("hd1080")}catch(err){}preloadNextTrack()}
         playerState=e.data;
         document.body.classList.toggle("paused",e.data!==1);
         syncPlayButtons();updateMediaSession();
@@ -684,27 +711,45 @@ async function playVideoId(id,{startAt=0}={}){
   }
 }
 
-async function resolveTrack(track,{forceNext=false}={}){
+async function resolveTrack(track,{forceNext=false,silent=false}={}){
   const key=trackKey(track);
   if(track.videoId)return track.videoId;
   const cached=S.match[key];
   if(cached&&cached.candidates&&cached.candidates.length){
-    if(forceNext){
-      cached.idx=((cached.idx||0)+1)%cached.candidates.length;save();
-      return cached.candidates[cached.idx].videoId;
-    }
+    if(forceNext){cached.idx=((cached.idx||0)+1)%cached.candidates.length;save();return cached.candidates[cached.idx].videoId}
     return cached.candidates[cached.idx||0].videoId;
   }
-  busy("正在匹配音源…");
-  try{
-    const cands=await YouTubeSource.match(track,n=>busy(`匹配音源重试中（${n}）…`));
-    S.match[key]={candidates:cands.map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),idx:0,
-      art:(S.match[key]||{}).art};
-    save();
-    return cands[0].videoId;
-  }finally{busy(null)}
+  if(YouTubeSource._matchPending.has(key))return YouTubeSource._matchPending.get(key);
+  const pending=(async()=>{
+    if(!silent)busy("正在匹配音源…");
+    try{
+      const cands=await YouTubeSource.match(track,n=>{if(!silent)busy("匹配音源重试中（"+n+"）…")});
+      S.match[key]={candidates:cands.map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
+        idx:0,art:(S.match[key]||{}).art};
+      save();return cands[0].videoId;
+    }finally{if(!silent)busy(null)}
+  })();
+  YouTubeSource._matchPending.set(key,pending);
+  try{return await pending}
+  finally{if(YouTubeSource._matchPending.get(key)===pending)YouTubeSource._matchPending.delete(key)}
 }
 
+async function preloadNextTrack(){
+  if(!currentTrack||!queue.length||qIndex<0||S.shuffle||S.repeat==="one")return;
+  let next=qIndex+1;
+  if(next>=queue.length){if(S.repeat!=="all")return;next=0}
+  const track=queue[next];
+  if(!track||trackKey(track)===trackKey(currentTrack))return;
+  const key=trackKey(track);
+  if(preloadPendingKey===key)return;
+  preloadPendingKey=key;
+  try{
+    const videoId=await resolveTrack(track,{silent:true});
+    if(videoId)await YouTubeSource.audioFormat(videoId);
+  }catch(e){
+    /* Playback still resolves normally when the user reaches this track. */
+  }finally{if(preloadPendingKey===key)preloadPendingKey=""}
+}
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
   const seq=++matchSeq;
