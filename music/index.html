@@ -1143,28 +1143,82 @@ function setPlayingUI(playing){
   document.body.classList.toggle("paused",!playing);
   syncPlayButtons();updateMediaSession();
 }
-/* iOS Safari only lets a media element play later (after async fetch)
-   if it was unlocked inside a user gesture once. */
-let audioUnlocked=false;
-function unlockAudio(){
-  if(audioUnlocked||playMode==="audio")return;
-  audioUnlocked=true;
-  const silent="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
-  for(const el of [audioEl,nextAudioEl]){
-    if(!el||el===audioEl&&playMode==="audio")continue;
-    try{
-      el.src=silent;
-      const p=el.play();
-      if(p&&p.then)p.then(()=>{if(el.src===silent&&el!==audioEl||el.src===silent&&playMode!=="audio"){
-        el.pause();el.removeAttribute("src");el.load()}}).catch(()=>{});
-    }catch(e){}
+/* Unlock each media element independently. A zero-length WAV can resolve without
+   ever starting playback on iOS, so use a real 100 ms silent PCM sample. */
+let audioUnlockedEls=new WeakSet(),audioUnlockPendingEls=new WeakSet(),silentUnlockUrl="";
+function getSilentUnlockUrl(){
+  if(silentUnlockUrl)return silentUnlockUrl;
+  const sampleRate=8000,sampleCount=800,dataBytes=sampleCount*2;
+  const buffer=new ArrayBuffer(44+dataBytes),view=new DataView(buffer);
+  const write=(offset,value)=>{for(let i=0;i<value.length;i++)view.setUint8(offset+i,value.charCodeAt(i))};
+  write(0,"RIFF");view.setUint32(4,36+dataBytes,true);write(8,"WAVE");
+  write(12,"fmt ");view.setUint32(16,16,true);view.setUint16(20,1,true);
+  view.setUint16(22,1,true);view.setUint32(24,sampleRate,true);
+  view.setUint32(28,sampleRate*2,true);view.setUint16(32,2,true);
+  view.setUint16(34,16,true);write(36,"data");view.setUint32(40,dataBytes,true);
+  silentUnlockUrl=URL.createObjectURL(new Blob([buffer],{type:"audio/wav"}));
+  return silentUnlockUrl;
+}
+function maybePrimeUnlockedNext(el){
+  if(el!==nextAudioEl||!plannedAhead.length)return;
+  const index=plannedAhead[0],track=queue[index];
+  if(!track)return;
+  const rec=aheadCache.get(trackKey(track));
+  if(!rec||!rec.fmt||el.src!==rec.fmt.url)return;
+  if(!updateAheadBuffer(rec,el)&&Number(rec.primeAttempts||0)<2){
+    rec.primePromise=null;
+    primeNextAudio(rec,el,aheadSeq,true);
   }
 }
-document.addEventListener("pointerdown",unlockAudio,{once:true});
+function unlockAudio(){
+  /* A real preloaded next-track source is more useful than replacing it with
+     a dummy URL: start its muted warm-up directly inside this user gesture. */
+  if(nextAudioEl&&nextAudioEl.src&&plannedAhead.length){
+    const index=plannedAhead[0],track=queue[index],rec=track&&aheadCache.get(trackKey(track));
+    if(rec&&rec.fmt&&nextAudioEl.src===rec.fmt.url){
+      if(!updateAheadBuffer(rec,nextAudioEl)&&Number(rec.primeAttempts||0)<2){
+        rec.primePromise=null;
+        primeNextAudio(rec,nextAudioEl,aheadSeq,true);
+      }
+    }
+  }
+  for(const el of [audioEl,nextAudioEl]){
+    if(!el)continue;
+    if(el===audioEl&&playMode==="audio"){
+      audioUnlockedEls.add(el);continue;
+    }
+    if(audioUnlockedEls.has(el)||audioUnlockPendingEls.has(el))continue;
+    /* Never destroy a real audio URL just to run the unlock probe. */
+    if(el.src&&!el.src.startsWith("blob:")&&!el.src.startsWith("data:"))continue;
+    const oldMuted=el.muted,oldVolume=el.volume;
+    audioUnlockPendingEls.add(el);
+    try{
+      el.muted=true;el.volume=0;el.src=getSilentUnlockUrl();
+      const p=el.play();
+      Promise.resolve(p).then(()=>{
+        audioUnlockedEls.add(el);
+        if(el.src===silentUnlockUrl){
+          try{el.pause();el.removeAttribute("src");el.load()}catch(e){}
+        }
+        el.muted=oldMuted;el.volume=oldVolume;
+        maybePrimeUnlockedNext(el);
+      }).catch(error=>{
+        el.dataset.unlockError=(error&&error.name)||"play-rejected";
+        el.muted=oldMuted;el.volume=oldVolume;
+      }).finally(()=>audioUnlockPendingEls.delete(el));
+    }catch(error){
+      el.dataset.unlockError=(error&&error.name)||"play-threw";
+      el.muted=oldMuted;el.volume=oldVolume;
+      audioUnlockPendingEls.delete(el);
+    }
+  }
+}
+document.addEventListener("pointerdown",unlockAudio,{passive:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
 let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1,preloadController=null;
-let aheadCache=new Map(),aheadPending=new Map(),plannedAhead=[],aheadSeq=0;
+let aheadCache=new Map(),aheadPending=new Map(),plannedAhead=[],aheadSeq=0,preloadDiagnostics=new Map();
+let currentSwitchDiag=null,lastSwitchDiagText="";
 
 let ytScriptLoading=false;
 function loadYT(){
@@ -1188,6 +1242,19 @@ function bindAudioEvents(el){
   el.dataset.bound="1";el.volume=S.volume/100;
   el.addEventListener("playing",()=>{
     if(isCurrentAudioEvent(el)){
+      audioUnlockedEls.add(el);
+      if(currentSwitchDiag&&currentSwitchDiag.el===el){
+        const diag=currentSwitchDiag.diag;
+        diag.cutoverMs=Date.now()-currentSwitchDiag.startedAt;
+        lastSwitchDiagText="上次切歌"+preloadSeconds(diag.cutoverMs);
+        console.info("[My Music] 切歌诊断",{
+          matchMs:diag.matchMs,formatMs:diag.formatMs,
+          firstDataMs:diag.events&&(diag.events.loadeddata??diag.events.progress??diag.events.loadstart),
+          cutoverMs:diag.cutoverMs,bufferedSeconds:diag.bufferedSeconds,
+          primeError:diag.primeError||""
+        });
+        currentSwitchDiag=null;
+      }
       clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(true);preloadNextTrack();
     }
   });
@@ -1214,13 +1281,14 @@ function bindAudioEvents(el){
   });
 }
 bindAudioEvents(audioEl);bindAudioEvents(nextAudioEl);
-function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false){
+function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=null){
   if(preEl&&preEl!==audioEl){
     const old=audioEl;audioEl=preEl;nextAudioEl=old;
     try{old.pause();old.removeAttribute("src");old.load()}catch(e){}
     bindAudioEvents(audioEl);
   }
   playMode="audio";currentVideoId=id;
+  currentSwitchDiag=preloadDiag?{diag:preloadDiag,el:audioEl,startedAt:preloadDiag.cutoverStartedAt||Date.now()}:null;
   audioEl.muted=false;audioEl.volume=S.volume/100;
   if(preEl&&startAt===0&&audioEl.currentTime>0.05){
     try{audioEl.currentTime=0}catch(e){}
@@ -1417,30 +1485,58 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
   return waitForMatch(entry,signal);
 }
 
+function preloadSeconds(ms){
+  return ms==null?"":(Math.max(0,ms)/1000).toFixed(1)+"s";
+}
+function preloadDiagSummary(diag){
+  if(!diag)return "";
+  const parts=[];
+  if(diag.matchMs!=null)parts.push("匹配"+preloadSeconds(diag.matchMs));
+  if(diag.formatMs!=null)parts.push("解析"+preloadSeconds(diag.formatMs));
+  const first=diag.events&&(diag.events.loadeddata??diag.events.progress??diag.events.loadstart);
+  if(first!=null)parts.push("首数据"+preloadSeconds(first));
+  if(diag.cutoverMs!=null)parts.push("切歌"+preloadSeconds(diag.cutoverMs));
+  return parts.join(" · ");
+}
 function updatePreloadIndicator(){
   const np=$("#np-preload"),mini=$("#mini-preload");
-  let text="",ready=false;
+  let text="",ready=false,details="";
   if(currentTrack&&queue.length&&S.repeat!=="one"){
     const next=plannedAhead.length?plannedAhead[0]:plannedNextIndex;
     if(next>=0&&queue[next]){
       const key=trackKey(queue[next]);
-      const entry=aheadCache.get(key);
+      const entry=aheadCache.get(key),diag=(entry&&entry.diag)||preloadDiagnostics.get(key);
+      const summary=preloadDiagSummary(diag);
       if(entry&&entry.expiresAt>Date.now()){
+        const secs=Number(entry.bufferedSeconds)||0;
+        const state="RS"+(entry.readyState||0)+"/NS"+(entry.networkState||0);
         if(entry.buffered){
           ready=true;
-          text="● 下一首切歌就绪（已缓冲 "+Math.floor(entry.bufferedSeconds||0)+" 秒）";
+          text="● 下一首切歌就绪（缓冲"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+(lastSwitchDiagText?" · "+lastSwitchDiagText:"")+")";
         }else if(entry.prebufferLimited){
-          text="○ 下一首已解析（浏览器未完成预缓冲）";
+          const reason=entry.primeError||entry.unlockError||entry.mediaError||entry.limitedReason||"未达到2秒目标";
+          text="○ 下一首未完成预缓冲（"+secs.toFixed(1)+"s · "+state+" · "+reason+")";
         }else{
-          text="○ 下一首音源已解析，正在预缓冲…";
+          text="○ 下一首预缓冲中（"+secs.toFixed(1)+"s"+(summary?" · "+summary:"")+")";
         }
-      }else if(aheadPending.has(key))text="○ 下一首预载中…";
-      else text="○ 下一首等待预载";
+        details=[summary,state,"缓冲"+secs.toFixed(2)+"s","networkState="+(entry.networkState||0),
+          "readyState="+(entry.readyState||0),"prime="+(entry.primeReason||"pending"),
+          "primeError="+(entry.primeError||"none"),"unlockError="+(entry.unlockError||"none"),
+          "mediaError="+(entry.mediaError||"none"),"limitedReason="+(entry.limitedReason||"none"),
+          "lastSwitch="+(lastSwitchDiagText||"none")].filter(Boolean).join("；");
+      }else if(diag&&diag.error){
+        text=(diag.errorPhase==="match"?"○ 下一首匹配失败：":"○ 下一首音源解析失败：")+diag.error;
+        details=diag.errorPhase+"；"+diag.error;
+      }else if(aheadPending.has(key)){
+        text="○ 下一首预载中"+(summary?"（"+summary+"）":"…");
+        details=summary||"正在匹配或解析音源";
+      }else text="○ 下一首等待预载";
     }
   }
   for(const el of [np,mini]){
     if(!el)continue;
     el.textContent=text;
+    el.title=details;
     el.classList.toggle("ready",ready);
     el.classList.toggle("on",!!text);
   }
@@ -1476,7 +1572,7 @@ function invalidatePreload(){
     if(rec.primeCancel)rec.primeCancel("invalidated");
     if(rec.bufferWatchCleanup)rec.bufferWatchCleanup();
   }
-  aheadCache.clear();plannedAhead=[];
+  aheadCache.clear();preloadDiagnostics.clear();plannedAhead=[];
   if(preloadController){preloadController.abort();preloadController=null}
   preloadState=null;plannedNextIndex=-1;preloadPendingKey="";
   if(nextAudioEl){try{nextAudioEl.pause();nextAudioEl.muted=false;nextAudioEl.volume=S.volume/100;nextAudioEl.removeAttribute("src");nextAudioEl.load()}catch(e){}}
@@ -1488,8 +1584,10 @@ function computeNextIndex(){
   return plan.length?plan[0]:-1;
 }
 const NEXT_BUFFER_TARGET_SECONDS=2.0;
-const NEXT_BUFFER_PRIME_MS=2400;
-const NEXT_BUFFER_WATCH_MS=8000;
+/* Give mobile Safari enough time to build a useful range. We pause without
+   rewinding so the browser has less reason to discard the initial media data. */
+const NEXT_BUFFER_PRIME_MS=6500;
+const NEXT_BUFFER_WATCH_MS=10000;
 let activeNextPrimeCancel=null;
 function bufferedSecondsFromStart(el){
   try{
@@ -1505,19 +1603,21 @@ function updateAheadBuffer(rec,el){
   if(!rec||!el)return false;
   rec.bufferedSeconds=bufferedSecondsFromStart(el);
   rec.readyState=Number(el.readyState)||0;
+  rec.networkState=Number(el.networkState)||0;
+  rec.unlockError=String(el.dataset&&el.dataset.unlockError||"");
   rec.buffered=rec.readyState>=3&&rec.bufferedSeconds>=NEXT_BUFFER_TARGET_SECONDS;
   rec.bufferCheckedAt=Date.now();
   if(rec.buffered){
     rec.prebufferLimited=false;
-    if(rec.primeCancel)rec.primeCancel("buffered");
-    else if(rec.bufferWatchCleanup)rec.bufferWatchCleanup();
+    rec.limitedReason="";
+    if(!rec.primeCancel&&rec.bufferWatchCleanup)rec.bufferWatchCleanup();
   }
   updatePreloadIndicator();
   return rec.buffered;
 }
 function watchNextBuffer(rec,el){
   if(rec.bufferWatchCleanup)return;
-  const events=["progress","loadedmetadata","loadeddata","canplay","canplaythrough","timeupdate"];
+  const events=["loadstart","progress","loadedmetadata","loadeddata","canplay","canplaythrough","timeupdate","stalled","suspend","error"];
   let timer=0,closed=false;
   const cleanup=()=>{
     if(closed)return;
@@ -1525,55 +1625,97 @@ function watchNextBuffer(rec,el){
     events.forEach(name=>el.removeEventListener(name,check));
     rec.bufferWatchCleanup=null;
   };
-  const check=()=>{
+  const check=(event)=>{
     if(aheadCache.get(rec.key)!==rec||
        (el!==audioEl&&(el!==nextAudioEl||el.src!==rec.fmt.url&&el.currentSrc!==rec.fmt.url))){
       cleanup();return;
     }
+    if(event&&rec.diag&&rec.diag.sourceAt&&rec.diag.events[event.type]==null)
+      rec.diag.events[event.type]=Math.max(0,Date.now()-rec.diag.sourceAt);
+    if(event&&event.type==="error"&&el.error){
+      rec.mediaError="MEDIA_ERR_"+el.error.code;
+      rec.diag.mediaError=rec.mediaError;
+    }
     if(updateAheadBuffer(rec,el)){
       rec.prebufferLimited=false;
-      if(rec.primeCancel)rec.primeCancel("buffered");
-      else cleanup();
+      if(!rec.primeCancel)cleanup();
     }
   };
   rec.bufferWatchCleanup=cleanup;
   events.forEach(name=>el.addEventListener(name,check));
   timer=setTimeout(()=>{
-    if(!rec.buffered)rec.prebufferLimited=true;
+    updateAheadBuffer(rec,el);
+    if(!rec.buffered){
+      rec.prebufferLimited=true;
+      rec.limitedReason=rec.networkState===1?"浏览器停止了媒体请求":
+        rec.networkState===3?"没有可用的媒体源":"未达到2秒可播放缓冲";
+    }
     cleanup();updatePreloadIndicator();
   },NEXT_BUFFER_WATCH_MS);
 }
-function primeNextAudio(rec,el,seq){
+function primeNextAudio(rec,el,seq,fromGesture=false){
   if(rec.primePromise)return rec.primePromise;
-  if(seq!==aheadSeq||aheadCache.get(rec.key)!==rec||!audioUnlocked||!el||el===audioEl)
+  if(seq!==aheadSeq||aheadCache.get(rec.key)!==rec||!el||el===audioEl||el!==nextAudioEl)
     return Promise.resolve(false);
+  if(!fromGesture&&!audioUnlockedEls.has(el)){
+    rec.primeReason="waiting-for-gesture";
+    return Promise.resolve(false);
+  }
+  if(Number(rec.primeAttempts||0)>=2)return Promise.resolve(!!updateAheadBuffer(rec,el));
   if(activeNextPrimeCancel)activeNextPrimeCancel("superseded");
+  rec.primeAttempts=(Number(rec.primeAttempts)||0)+1;
+  rec.prebufferLimited=false;rec.primeError="";rec.limitedReason="";
+  rec.diag=rec.diag||{events:{}};
+  rec.diag.primeAttempt=rec.primeAttempts;
+  rec.diag.primeStartedAt=Date.now();
   rec.primePromise=new Promise(resolve=>{
     let finished=false,timer=0;
     const finish=reason=>{
       if(finished)return;
       finished=true;clearTimeout(timer);
-      if(el!==audioEl&&el===nextAudioEl&&(el.src===rec.fmt.url||el.currentSrc===rec.fmt.url)){
-        try{el.pause();if(el.currentTime>0.05)el.currentTime=0}catch(e){}
+      const stillSame=el!==audioEl&&el===nextAudioEl&&
+        (el.src===rec.fmt.url||el.currentSrc===rec.fmt.url);
+      if(stillSame){
+        try{el.pause()}catch(e){}
+        /* Do not seek back to zero here. Seeking is done only at cutover. */
         el.muted=false;el.volume=S.volume/100;
       }
-      if(!rec.buffered&&reason!=="invalidated")rec.prebufferLimited=true;
-      if(rec.buffered&&rec.bufferWatchCleanup)rec.bufferWatchCleanup();
       rec.primeCancel=null;
       if(activeNextPrimeCancel===finish)activeNextPrimeCancel=null;
       if(reason==="invalidated"&&rec.bufferWatchCleanup)rec.bufferWatchCleanup();
-      updatePreloadIndicator();resolve(!!rec.buffered);
+      updateAheadBuffer(rec,el);
+      if(!rec.buffered&&reason!=="invalidated"){
+        rec.prebufferLimited=true;
+        rec.limitedReason=rec.primeError||"静音预热结束但缓冲不足";
+      }
+      rec.primeReason=reason;
+      rec.primeFinishedAt=Date.now();
+      if(reason==="play-rejected"||reason==="time-limit"&&!rec.buffered)
+        rec.primePromise=null;
+      else
+        rec.primePromise=Promise.resolve(!!rec.buffered);
+      updatePreloadIndicator();
+      resolve(!!rec.buffered);
     };
     rec.primeCancel=finish;activeNextPrimeCancel=finish;
     timer=setTimeout(()=>finish("time-limit"),NEXT_BUFFER_PRIME_MS);
     try{
       el.muted=true;el.volume=0;
       const p=el.play();
-      if(p&&typeof p.then==="function"){
-        p.then(()=>{rec.primeStarted=true;updateAheadBuffer(rec,el)})
-          .catch(()=>finish("play-rejected"));
-      }else updateAheadBuffer(rec,el);
-    }catch(e){finish("play-rejected")}
+      Promise.resolve(p).then(()=>{
+        audioUnlockedEls.add(el);
+        rec.primeStarted=true;
+        if(rec.diag&&!rec.diag.primePlayingMs)rec.diag.primePlayingMs=Date.now()-rec.diag.primeStartedAt;
+        updateAheadBuffer(rec,el);
+      }).catch(error=>{
+        rec.primeError=(error&&error.name)||"play-rejected";
+        if(error&&error.message)rec.primeError+=": "+String(error.message).slice(0,90);
+        finish("play-rejected");
+      });
+    }catch(error){
+      rec.primeError=(error&&error.name)||"play-threw";
+      Promise.resolve().then(()=>finish("play-rejected"));
+    }
   });
   return rec.primePromise;
 }
@@ -1587,37 +1729,55 @@ async function resolveAhead(index,seq){
   if(hit&&hit.expiresAt>Date.now()){hit.index=index;return}
   if(aheadPending.has(key))return aheadPending.get(key).promise;
   const controller=new AbortController();
+  const diag={startedAt:Date.now(),matchMs:null,formatMs:null,sourceAt:0,events:{},error:"",errorPhase:""};
+  preloadDiagnostics.set(key,diag);
+  while(preloadDiagnostics.size>24)preloadDiagnostics.delete(preloadDiagnostics.keys().next().value);
+  let phase="match";
   const entry={controller,promise:null};
   entry.promise=(async()=>{
     try{
       const videoId=await resolveTrack(track,{silent:true,signal:controller.signal});
-      if(!videoId||controller.signal.aborted||seq!==aheadSeq)return;
-      const fmt=await YouTubeSource.audioFormat(videoId,{signal:controller.signal});
+      const matchedAt=Date.now();
+      diag.matchMs=matchedAt-diag.startedAt;
+      if(!videoId){
+        if(!controller.signal.aborted){diag.errorPhase="match";diag.error="没有匹配到音源";}
+        return;
+      }
       if(controller.signal.aborted||seq!==aheadSeq)return;
+      phase="format";
+      const fmtResult=await YouTubeSource.audioFormat(videoId,{signal:controller.signal});
+      const formatAt=Date.now();
+      diag.formatMs=formatAt-matchedAt;
+      if(controller.signal.aborted||seq!==aheadSeq)return;
+      const fmt={...fmtResult,url:streamUrl(fmtResult.url)};
       let urlExpiry=Number(fmt.expiresAt)||0;
       if(!urlExpiry){
         try{const seconds=Number(new URL(fmt.url).searchParams.get("expire"))||0;
           if(seconds>0)urlExpiry=seconds*1000}catch(e){}
       }
       const softExpiry=Date.now()+3.5*60*1000;
-      const rec={index,key,videoId,fmt,providerId:String(track.providerId||"youtube"),
-        ready:true,buffered:false,bufferedSeconds:0,readyState:0,prebufferLimited:false,
+      const rec={index,key,videoId,fmt,diag,providerId:String(track.providerId||"youtube"),
+        ready:true,buffered:false,bufferedSeconds:0,readyState:0,networkState:0,
+        prebufferLimited:false,primeAttempts:0,primeError:"",limitedReason:"",
         warm:false,expiresAt:Math.min(softExpiry,urlExpiry>0?urlExpiry-20000:softExpiry)};
       aheadCache.set(key,rec);
       if(plannedAhead[0]===index){
         preloadState=rec;preloadPendingKey="";
         const el=nextAudioEl;
         el.preload="auto";
-        // Register before load(): cached responses can emit ready events quickly.
         watchNextBuffer(rec,el);
-        fmt={...fmt,url:streamUrl(fmt.url)};if(el.src!==fmt.url){el.src=fmt.url;try{el.load()}catch(e){}}
-        try{fetch(fmt.url,{headers:{Range:"bytes=0-2097151"}}).then(r=>r.arrayBuffer()).catch(()=>{})}catch(e){}
+        diag.sourceAt=Date.now();
+        if(el.src!==fmt.url){el.src=fmt.url;try{el.load()}catch(e){}}
         updateAheadBuffer(rec,el);
         if(!rec.buffered)primeNextAudio(rec,el,seq);
       }
       upgradeCover(track);
-    }catch(e){/* resolves normally when reached */}
-    finally{
+    }catch(e){
+      if(!(controller.signal.aborted||e&&e.name==="AbortError")){
+        diag.errorPhase=phase;
+        diag.error=(e&&e.name?e.name+": ":"")+String(e&&e.message||e||"未知错误").slice(0,100);
+      }
+    }finally{
       if(aheadPending.get(key)===entry)aheadPending.delete(key);
       updatePreloadIndicator();
     }
@@ -1652,6 +1812,7 @@ function preloadNextTrack(){
   worker();
 }
 async function playAt(index,{fromHistory=false}={}){
+  const cutoverClickAt=Date.now();
   if(index<0||index>=queue.length)return;
   if(activeMatchController)activeMatchController.abort();
   const matchController=new AbortController();
@@ -1678,6 +1839,10 @@ async function playAt(index,{fromHistory=false}={}){
   /* A ready prefetched track is reusable. Otherwise cancel the old plan
      completely: a manual jump must not keep prefetching the previous next song. */
   if(pre){
+    /* Stop the muted warm-up before this element changes roles and becomes
+       the active player; otherwise its timer could inspect the wrong track. */
+    if(pre.primeCancel)pre.primeCancel("invalidated");
+    if(pre.bufferWatchCleanup)pre.bufferWatchCleanup();
     plannedAhead=[];plannedNextIndex=-1;
     aheadCache.delete(trackKey(currentTrack));
   }else{
@@ -1685,9 +1850,10 @@ async function playAt(index,{fromHistory=false}={}){
   }
   preloadState=null;
   if(pre){
+    if(pre.diag)pre.diag.cutoverStartedAt=cutoverClickAt;
     playSeq++;currentProviderId=pre.providerId||"youtube";currentVideoId=pre.videoId;
     delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
-    startAudio(pre.fmt,pre.videoId,0,nextAudioEl.src===pre.fmt.url?nextAudioEl:null,preBuffered);
+    startAudio(pre.fmt,pre.videoId,0,nextAudioEl.src===pre.fmt.url?nextAudioEl:null,preBuffered,pre.diag||null);
     return;
   }
   /* Keep the active track first in the network queue. The audio/iframe
