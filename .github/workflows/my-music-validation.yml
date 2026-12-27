@@ -32,6 +32,9 @@ jobs:
           node --check music/musicfree-plugin-runtime.js
           node --check music/musicfree-plugin-worker.js
 
+      - name: Run plugin runtime behavioral tests
+        run: node --test music/tests/musicfree-plugin-runtime.test.cjs
+
       - name: Parse all inline application scripts
         run: |
           node <<'NODE'
