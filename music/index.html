@@ -909,9 +909,7 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
   if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
   const entry={promise:null,signal};
   entry.promise=(async()=>{
-    const cands=await YouTubeSource.match(track,n=>{
-      if(!silent)busy("匹配音源重试中（"+n+"）…");
-    },{signal});
+    const cands=await YouTubeSource.match(track,null,{signal});
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     S.match[key]={candidates:cands.map(c=>({videoId:c.videoId,title:c.title,channel:c.channel})),
       idx:0,art:(S.match[key]||{}).art};
