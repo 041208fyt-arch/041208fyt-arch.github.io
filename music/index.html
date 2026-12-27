@@ -277,6 +277,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
     <input class="pill-input" id="mf-plugin-url" placeholder="粘贴 MusicFree 插件 .js 地址（建议 GitHub Raw）" autocomplete="url" inputmode="url">
     <div class="import-row">
       <button class="btn btn-dark" id="mf-plugin-add">导入插件</button>
+      <button class="btn btn-outline" id="mf-preset-netease">网易云</button>
       <button class="btn btn-outline" id="mf-preset-maoerfm">猫耳FM示例</button>
       <button class="btn btn-outline" id="mf-preset-yinyuetai">音悦台示例</button>
     </div>
@@ -1410,12 +1411,12 @@ function seedWorkerFormat(videoId,formats){
 async function workerResolve(track,signal){
   const dur=track.durationMs?Math.round(track.durationMs/1000):0;
   const d=await workerGet("/resolve?title="+encodeURIComponent(track.title||"")+
-    "&artist="+encodeURIComponent(track.artist||"")+(dur?"&duration="+dur:""),{signal,timeoutMs:4000});
+    "&artist="+encodeURIComponent(track.artist||"")+(dur?"&duration="+dur:""),{signal,timeoutMs:9000});
   if(!d.videoId)throw new Error("服务器没匹配到版本");
   return d;
 }
 async function workerFormats(videoId,signal){
-  const d=await workerGet("/formats?videoId="+encodeURIComponent(videoId),{signal,timeoutMs:5200});
+  const d=await workerGet("/formats?videoId="+encodeURIComponent(videoId),{signal,timeoutMs:9000});
   if(d.videoId!==videoId)throw new Error("服务器返回了不匹配的音源版本");
   return d;
 }
@@ -2729,8 +2730,10 @@ function init(){
   });
   const mfPresets={
     maoerfm:"https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/maoerfm/index.js",
+    netease:"https://raw.githubusercontent.com/buaiwanyouxi/musicfree-all/main/musicfree-wy/github/wy.js",
     yinyuetai:"https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/yinyuetai/index.js"
   };
+  $("#mf-preset-netease").onclick=()=>{$("#mf-plugin-url").value=mfPresets.netease;$("#mf-plugin-add").click()};
   $("#mf-preset-maoerfm").onclick=()=>{$("#mf-plugin-url").value=mfPresets.maoerfm;$("#mf-plugin-add").click()};
   $("#mf-preset-yinyuetai").onclick=()=>{$("#mf-plugin-url").value=mfPresets.yinyuetai;$("#mf-plugin-add").click()};
   $("#mf-plugin-add").onclick=async()=>{
