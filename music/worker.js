@@ -47,6 +47,7 @@ const inFlightCache = new Map(); // canonical key -> shared result while a cache
 function isAllowedOrigin(origin) {
   if (!origin) return false;
   if (ALLOWED_ORIGINS.has(origin)) return true;
+  if (origin === "https://my-music-2kl.pages.dev") return true;
   try {
     const u = new URL(origin);
     return (
