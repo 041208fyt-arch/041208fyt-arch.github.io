@@ -543,6 +543,14 @@ function cachedJsonResponse(origin, record, cacheState) {
   });
 }
 
+function cacheTtlForPayload(body, requestedTtl) {
+  const formats = Array.isArray(body && body.formats) ? body.formats : [];
+  const expiries = formats.map((f) => Number(f && f.expiresAt) || 0).filter((value) => value > 0);
+  if (!expiries.length) return requestedTtl;
+  const secondsUntilExpiry = Math.floor((Math.min(...expiries) - Date.now() - 15000) / 1000);
+  return Math.max(0, Math.min(requestedTtl, secondsUntilExpiry));
+}
+
 async function withCache(ctx, origin, request, ttlSeconds, producer) {
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const key = cacheKeyFor(request);
@@ -572,14 +580,15 @@ async function withCache(ctx, origin, request, ttlSeconds, producer) {
       }
 
       let storeTask = null;
-      if (cache && response.ok) {
+      const safeTtl = cacheTtlForPayload(body, ttlSeconds);
+      if (cache && response.ok && safeTtl > 0) {
         // Store only the JSON payload, never Access-Control-Allow-Origin.
-        // TTLs are intentionally short for signed Googlevideo stream URLs.
+        // Signed stream URLs are never cached beyond their own URL expiry.
         const stored = new Response(JSON.stringify(body), {
           status: response.status,
           headers: {
             "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=" + ttlSeconds,
+            "Cache-Control": "public, max-age=" + safeTtl,
           },
         });
         storeTask = cache.put(key, stored).catch(() => {});
