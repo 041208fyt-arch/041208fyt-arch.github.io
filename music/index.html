@@ -1961,8 +1961,8 @@ async function playAt(index,{fromHistory=false}={}){
   pushRecent(currentTrack);
   syncNowPlaying();renderQueue();highlightPlayingRows();saveLast();
   /* art + lyrics in parallel, never block playback */
-  upgradeCover(currentTrack);
-  loadLyrics(currentTrack);
+  if(localStorage.getItem("mm-src-pri2")==="yt"){upgradeCover(currentTrack);loadLyrics(currentTrack)}
+  else{const _t=currentTrack;setTimeout(()=>{if(currentTrack===_t){upgradeCover(_t);loadLyrics(_t)}},3000)}
   const cachedMatch=!!(currentTrack.videoId||
     (S.match[trackKey(currentTrack)]&&S.match[trackKey(currentTrack)].candidates.length));
   if(cachedMatch)setTrackLoading(true,"选流中（匹配已缓存）…");
@@ -2038,6 +2038,8 @@ async function playAt(index,{fromHistory=false}={}){
         let result=null,lastErr=null;
         for(const q of [(currentTrack.title||"")+" "+(currentTrack.artist||""),
                          (currentTrack.title||"")+" "+(currentTrack.artist||""),
+                         (currentTrack.title||"")+" "+(currentTrack.artist||""),
+                         (currentTrack.title||""),
                          (currentTrack.title||"")]){
           try{result=await MusicFreePluginRuntime.call(rec.platform,"search",[q,1,"music"],
             {timeoutMs:15000});break}
