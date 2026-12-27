@@ -2013,7 +2013,17 @@ async function playAt(index,{fromHistory=false}={}){
         const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
         const mapped=items.slice(0,5).map(it=>mapMusicFreeItem(it,rec)).filter(Boolean);
         const norm=x=>String(x||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
-        choice=mapped.find(m=>norm(m.title)===norm(currentTrack.title))||mapped[0];
+        const wt=norm(currentTrack.title),wa=norm((currentTrack.artist||"").split(",")[0]);
+        const wd=currentTrack.durationMs||0;
+        const score=m=>{let sc=0;const t=norm(m.title),a=norm(m.artist),raw=(m.title+" "+m.artist).toLowerCase();
+          if(t===wt)sc+=50;else if(t.includes(wt)||wt.includes(t))sc+=25;
+          if(wa&&a.includes(wa))sc+=40;
+          if(wd&&m.durationMs){const d=Math.abs(m.durationMs-wd)/1000;if(d<=3)sc+=20;else if(d<=8)sc+=10;else if(d>20)sc-=25}
+          if(/explicit|成人|脏版/.test(raw))sc+=15;
+          if(/clean|消音|censored|radio edit|伴奏|instrumental|karaoke|cover|翻唱|live|现场|remix|sped|slowed|nightcore|抖音|片段/.test(raw))sc-=60;
+          return sc};
+        mapped.sort((x,y)=>score(y)-score(x));
+        choice=mapped[0]&&score(mapped[0])>=40?mapped[0]:null;
         if(choice){S.match[trackKey(currentTrack)]=S.match[trackKey(currentTrack)]||{candidates:[],idx:0};
           S.match[trackKey(currentTrack)].pluginChoice=choice;save()}
       }
