@@ -2273,6 +2273,11 @@ setInterval(()=>{
   }
   $("#t-cur").textContent=fmt(cur);$("#t-dur").textContent=fmt(dur);
   const mp=$("#mini-prog i");if(mp&&dur)mp.style.width=(cur/dur*100)+"%";
+  if("mediaSession" in navigator&&currentTrack&&dur){
+    try{navigator.mediaSession.playbackState=playerState===1?"playing":"paused";
+    if(navigator.mediaSession.setPositionState)
+      navigator.mediaSession.setPositionState({duration:dur,position:Math.min(cur,dur),playbackRate:playerState===1?1:0});
+    }catch(e){}}
   syncLyric(cur);
   if(sleepEndsAt&&Date.now()>=sleepEndsAt){sleepEndsAt=0;$("#sleep-label").textContent="定时";
     $("#tool-sleep").classList.remove("on");pauseCurrent();toast("定时关闭，已暂停")}
