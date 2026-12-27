@@ -910,11 +910,22 @@ async function resolveMusicFreeMedia(track,signal){
   }
   if(!media&&item.url)media={url:item.url};
   if(!media){
+    const plugin=MusicFreePluginRuntime.get(platform);
+    if(!plugin||!Array.isArray(plugin.methods)||!plugin.methods.includes("getMediaSource"))
+      throw new Error("该插件没有实现 getMediaSource，无法提供在线播放地址");
+    let lastError=null;
     for(const quality of qualities){
-      const value=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,quality],{signal,timeoutMs:9000});
-      const candidate=typeof value==="string"?{url:value}:value;
-      if(candidate&&candidate.url){media=candidate;break}
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      try{
+        const value=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,quality],{signal,timeoutMs:9000});
+        const candidate=typeof value==="string"?{url:value}:value;
+        if(candidate&&candidate.url){media=candidate;break}
+      }catch(error){
+        if(signal&&signal.aborted)throw error;
+        lastError=error;
+      }
     }
+    if(!media&&lastError)throw new Error("插件音源解析失败："+(lastError.message||"请检查插件兼容性"));
   }
   if(!media||!media.url)throw new Error("插件没有返回可播放音频地址");
   if(media.headers&&Object.keys(media.headers).length)
@@ -923,6 +934,8 @@ async function resolveMusicFreeMedia(track,signal){
   let url;
   try{url=new URL(media.url)}catch(e){throw new Error("插件返回的播放地址无效")}
   if(url.protocol!=="https:")throw new Error("插件返回的音频地址不是 HTTPS，浏览器已阻止");
+  if(!MusicFreePluginRuntime.authorizePlaybackUrl(platform,url.href))
+    throw new Error("音频地址域名未获授权，已取消播放");
   const suffix=url.pathname.split(".").pop().toLowerCase();
   const codec=({mp3:"MP3",flac:"FLAC",m4a:"AAC",aac:"AAC",opus:"OPUS",ogg:"OGG",wav:"WAV",webm:"WEBM"})[suffix]||"音频";
   return{url:url.href,bitrate:0,codec:codec,container:suffix};
@@ -1089,7 +1102,7 @@ function unlockAudio(){
 document.addEventListener("pointerdown",unlockAudio,{once:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
-let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1;
+let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1,preloadController=null;
 
 let ytScriptLoading=false;
 function loadYT(){
@@ -1259,6 +1272,7 @@ async function resolveTrack(track,{forceNext=false,silent=false,signal=null}={})
 }
 
 function invalidatePreload(){
+  if(preloadController){preloadController.abort();preloadController=null}
   preloadState=null;plannedNextIndex=-1;preloadPendingKey="";
   if(nextAudioEl){try{nextAudioEl.pause();nextAudioEl.removeAttribute("src");nextAudioEl.load()}catch(e){}}
 }
@@ -1281,18 +1295,30 @@ async function preloadNextTrack(){
   if(next<0||next>=queue.length||next===qIndex){next=computeNextIndex();plannedNextIndex=next}
   if(next<0)return;
   const track=queue[next];
-  if(!track||trackKey(track)===trackKey(currentTrack)||track.providerId==="navidrome"||track.providerId==="audius"||String(track.providerId||"").startsWith("musicfree:"))return;
+  if(!track||trackKey(track)===trackKey(currentTrack)||String(track.providerId||"").startsWith("musicfree:"))return;
   const key=trackKey(track);
   if(preloadState&&preloadState.index===next&&preloadState.key===key)return;
   if(preloadPendingKey===key)return;
+  if(preloadController)preloadController.abort();
+  const controller=new AbortController();
+  preloadController=controller;
   preloadPendingKey=key;
   const seqAtStart=matchSeq;
   try{
-    const videoId=await resolveTrack(track,{silent:true});
-    if(!videoId||seqAtStart!==matchSeq||plannedNextIndex!==next)return;
-    const fmt=await YouTubeSource.audioFormat(videoId);
-    if(seqAtStart!==matchSeq||plannedNextIndex!==next||!queue[next]||trackKey(queue[next])!==key)return;
-    preloadState={index:next,key,videoId,fmt,ready:false,expiresAt:Date.now()+3.5*60*1000};
+    let videoId="",fmt=null;
+    const providerId=String(track.providerId||"youtube");
+    if((providerId==="navidrome"||providerId==="audius")&&track.streamUrl){
+      videoId=providerId+":"+String(track.id||track.uri);
+      const suffix=String(track.suffix||"").toUpperCase();
+      fmt={url:track.streamUrl,bitrate:track.bitRate?track.bitRate*1000:0,codec:suffix||"原始音频",container:suffix};
+    }else{
+      videoId=await resolveTrack(track,{silent:true,signal:controller.signal});
+      if(!videoId||controller.signal.aborted||seqAtStart!==matchSeq)return;
+      fmt=await YouTubeSource.audioFormat(videoId);
+    }
+    if(controller.signal.aborted||seqAtStart!==matchSeq||plannedNextIndex!==next||
+       !queue[next]||trackKey(queue[next])!==key)return;
+    preloadState={index:next,key,videoId,fmt,providerId,ready:false,expiresAt:Date.now()+3.5*60*1000};
     upgradeCover(track);
     const el=nextAudioEl;
     el.preload="auto";el.src=fmt.url;
@@ -1302,7 +1328,10 @@ async function preloadNextTrack(){
     try{el.load()}catch(e){}
   }catch(e){
     /* Playback still resolves normally when the user reaches this track. */
-  }finally{if(preloadPendingKey===key)preloadPendingKey=""}
+  }finally{
+    if(preloadController===controller)preloadController=null;
+    if(preloadPendingKey===key)preloadPendingKey="";
+  }
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
@@ -1326,8 +1355,8 @@ async function playAt(index,{fromHistory=false}={}){
     preloadState.key===trackKey(currentTrack)&&preloadState.expiresAt>Date.now()&&
     !$("#np-cover-wrap").classList.contains("mv"))?preloadState:null;
   if(pre){
-    preloadState=null;plannedNextIndex=-1;
-    playSeq++;currentVideoId=pre.videoId;
+    preloadState=null;preloadController=null;plannedNextIndex=-1;
+    playSeq++;currentProviderId=pre.providerId||"youtube";currentVideoId=pre.videoId;
     delete nextAudioEl.dataset.localTried;delete nextAudioEl.dataset.iframeTried;
     startAudio(pre.fmt,pre.videoId,0,nextAudioEl);
     return;
