@@ -2009,9 +2009,16 @@ async function playAt(index,{fromHistory=false}={}){
       if(!choice){
         setTrackLoading(true,"网易云匹配中…");
         const rec=(S.musicFreePlugins||[]).find(r=>r.enabled!==false);
-        const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-          [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],
-          {signal:matchController.signal,timeoutMs:12000});
+        let result=null,lastErr=null;
+        for(const q of [(currentTrack.title||"")+" "+(currentTrack.artist||""),
+                         (currentTrack.title||"")+" "+(currentTrack.artist||""),
+                         (currentTrack.title||"")]){
+          try{result=await MusicFreePluginRuntime.call(rec.platform,"search",[q,1,"music"],
+            {signal:matchController.signal,timeoutMs:15000});break}
+          catch(e){lastErr=e;if(matchController.signal.aborted)throw e;
+            await new Promise(r=>setTimeout(r,600))}
+        }
+        if(!result)throw lastErr||new Error("网易云搜索失败");
         const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
         const mapped=items.slice(0,5).map(it=>mapMusicFreeItem(it,rec)).filter(Boolean);
         const norm=x=>String(x||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
