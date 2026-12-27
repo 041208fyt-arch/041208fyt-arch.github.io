@@ -2,13 +2,15 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const { webcrypto } = require("node:crypto");
+const { webcrypto, createHash } = require("node:crypto");
 const { TextEncoder } = require("node:util");
 
 const runtimeSource = fs.readFileSync(
   new URL("../musicfree-plugin-runtime.js", `file://${__filename}`),
   "utf8"
 );
+const mockPluginSource = 'module.exports = { platform: "mock", name: "Mock plugin" };';
+const mockPluginHash = createHash("sha256").update(mockPluginSource).digest("hex");
 
 function makeHarness(options = {}) {
   const workers = [];
@@ -104,7 +106,7 @@ function makeHarness(options = {}) {
       return {
         ok: true,
         status: 200,
-        text: async () => 'module.exports = { platform: "mock" };'
+        text: async () => mockPluginSource
       };
     },
     AbortController,
@@ -127,6 +129,14 @@ function makeHarness(options = {}) {
 
   vm.runInNewContext(runtimeSource, context, {
     filename: "musicfree-plugin-runtime.js"
+  });
+
+  windowObject.MusicFreePluginRuntime.register({
+    platform: "mock",
+    url: "https://plugins.example.test/mock.js",
+    hash: mockPluginHash,
+    hosts: [],
+    name: "Mock plugin"
   });
 
   return {
