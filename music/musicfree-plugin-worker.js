@@ -7,7 +7,7 @@
   function isPrivateHost(host) {
     host = String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
     if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
-    if (host === "::1" || host === "fe80::1" || host.startsWith("fc") || host.startsWith("fd")) return true;
+    if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("::ffff:")) return true;
     if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
       const p = host.split(".").map(Number);
       return p[0] === 0 || p[0] === 10 || p[0] === 127 ||
