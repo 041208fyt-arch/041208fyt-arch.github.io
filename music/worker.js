@@ -10,6 +10,7 @@
  * Endpoints (all JSON):
  *   GET /health
  *   GET /resolve?title=&artist=&duration=   duration = seconds (optional)
+ *   GET /formats?videoId=                  exact video ID format refresh
  *   GET /search?q=
  *   GET /playlist?id=&type=playlist|album|track
  *
