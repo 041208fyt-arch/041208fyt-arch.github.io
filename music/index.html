@@ -2014,9 +2014,9 @@ async function playAt(index,{fromHistory=false}={}){
                          (currentTrack.title||"")+" "+(currentTrack.artist||""),
                          (currentTrack.title||"")]){
           try{result=await MusicFreePluginRuntime.call(rec.platform,"search",[q,1,"music"],
-            {signal:matchController.signal,timeoutMs:15000});break}
+            {timeoutMs:15000});break}
           catch(e){lastErr=e;if(matchController.signal.aborted)throw e;
-            await new Promise(r=>setTimeout(r,600))}
+            await new Promise(r=>setTimeout(r,1200))}
         }
         if(!result)throw lastErr||new Error("网易云搜索失败");
         const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
