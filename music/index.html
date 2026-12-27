@@ -2031,13 +2031,24 @@ async function playAt(index,{fromHistory=false}={}){
           if(/explicit|成人|脏版/.test(raw))sc+=15;
           if(/clean|消音|censored|radio edit|伴奏|instrumental|karaoke|cover|翻唱|live|现场|remix|sped|slowed|nightcore|抖音|片段/.test(raw))sc-=60;
           return sc};
-        mapped.sort((x,y)=>score(y)-score(x));
+        mapped.sort((x,y)=>score(y)-score(x));window.__mmMapped=mapped;
         choice=mapped[0]&&score(mapped[0])>=40?mapped[0]:null;
         if(choice){S.match[trackKey(currentTrack)]=S.match[trackKey(currentTrack)]||{candidates:[],idx:0};
           S.match[trackKey(currentTrack)].pluginChoice=choice;save()}
       }
       if(!choice)throw new Error("网易云没找到");
-      const fmt=await resolveMusicFreeMedia(choice,matchController.signal);
+      let fmt=null,mediaErr=null;
+      const tries=[choice].concat((window.__mmMapped||[]).filter(m=>String(m.id)!==String(choice.id))).slice(0,3);
+      for(const cand of tries){
+        for(let a=0;a<2&&!fmt;a++){
+          try{fmt=await resolveMusicFreeMedia(cand);choice=cand}
+          catch(e){mediaErr=e;await new Promise(r=>setTimeout(r,800))}
+        }
+        if(fmt)break;
+      }
+      if(!fmt)throw mediaErr||new Error("网易云取链失败");
+      S.match[trackKey(currentTrack)]=S.match[trackKey(currentTrack)]||{candidates:[],idx:0};
+      S.match[trackKey(currentTrack)].pluginChoice=choice;save();
       if(seq!==matchSeq||matchController.signal.aborted)return;
       currentProviderId=choice.providerId;currentVideoId=choice.uri||choice.id;
       startAudio(fmt,currentVideoId,0);
