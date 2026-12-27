@@ -747,6 +747,25 @@ async function handlePlaylist(origin, url) {
   return jsonResponse(origin, 200, { ok: true, ...parsed });
 }
 
+
+async function handleNeteasePlaylist(origin, url) {
+  const id = url.searchParams.get("id") || "";
+  if (!/^\d+$/.test(id)) return errorResponse(origin, 400, "bad_id", "歌单 ID 不对");
+  const r = await fetch("https://music.163.com/api/v6/playlist/detail?id=" + id, {
+    headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }
+  });
+  const d = await r.json().catch(() => null);
+  const pl = d && d.playlist;
+  if (!pl) return errorResponse(origin, 404, "not_found", "歌单不存在或不公开");
+  const tracks = (pl.tracks || []).map(t => ({
+    title: t.name || "",
+    artist: (t.ar || []).map(a => a.name).join(", "),
+    durationMs: t.dt || 0,
+    cover: (t.al && t.al.picUrl) || ""
+  })).filter(t => t.title);
+  return jsonResponse(origin, 200, { name: pl.name || "网易云歌单", cover: pl.coverImgUrl || "", tracks });
+}
+
 export default {
   async fetch(request, env, ctx) { globalThis.__env = env;
     const url = new URL(request.url);
@@ -795,6 +814,9 @@ export default {
           if (up.headers.get(h)) out.set(h, up.headers.get(h));
         out.set("Cache-Control", "private, max-age=300");
         return new Response(up.body, { status: up.status, headers: out });
+      }
+      if (url.pathname === "/netease-playlist") {
+        return await handleNeteasePlaylist(origin, url);
       }
       if (url.pathname === "/playlist") {
         return await withCache(ctx, origin, request, PLAYLIST_CACHE_TTL_SECONDS, () => handlePlaylist(origin, url));

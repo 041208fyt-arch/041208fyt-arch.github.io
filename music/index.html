@@ -320,7 +320,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
 <div id="app">
   <!-- HOME -->
   <section class="view on" id="view-home">
-    <header class="home-header"><div class="home-brand"><span class="avatar-t" aria-hidden="true">T</span><div class="home-brand-copy"><div class="home-kicker">MY MUSIC · YOUR SPACE</div><h1 id="home-greeting">你的音乐世界</h1></div></div>
+    <header class="home-header"><div class="home-brand"><button class="avatar-t" id="user-switch" title="切换用户">T</button><div class="home-brand-copy"><div class="home-kicker">MY MUSIC · YOUR SPACE</div><h1 id="home-greeting">你的音乐世界</h1></div></div>
       <div class="home-actions"><button class="home-action" id="home-search-btn" type="button" aria-label="搜索音乐"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg></button><button class="home-action" id="home-library-btn" type="button" aria-label="打开音乐库"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg></button></div>
     </header>
     <div class="home-chips" aria-label="首页内容导航"><button class="hchip on" type="button" data-home-scroll="home-shortcuts">全部</button><button class="hchip" type="button" data-home-scroll="home-recent-section">最近播放</button><button class="hchip" type="button" data-home-scroll="home-featured-section">歌单</button><button class="hchip" type="button" id="home-favorites">喜欢的歌曲</button></div>
@@ -463,7 +463,8 @@ function toast(msg,ms=2600){const el=$("#toast");el.textContent=msg;el.classList
 function busy(msg){if(msg){$("#busy-text").textContent=msg;$("#busy").classList.add("on")}else $("#busy").classList.remove("on")}
 
 /* ============ state (all local) ============ */
-const LS="theoMusic.v1";
+const MM_USER=localStorage.getItem("mm-user")==="guest"?"guest":"theo";
+const LS=MM_USER==="guest"?"guestMusic.v1":"theoMusic.v1";
 let S={playlists:[],favorites:[],recent:[],match:{},shuffle:false,repeat:"off",volume:80,last:null};
 try{
   const raw=localStorage.getItem(LS);
@@ -3039,8 +3040,8 @@ function init(){
     loadLyrics(currentTrack);
   }
   /* Small playlist index only. Full track JSON is fetched when a playlist opens. */
-  fetch("match-cache.json?v=1").then(r=>r.ok?r.json():{}).then(mc=>{let ch=false;for(const k in mc){const[title,artist]=k.split("|");const key=trackKey({title,artist});if(!S.match[key]||!S.match[key].candidates||!S.match[key].candidates.length){S.match[key]={candidates:[{videoId:mc[k],title,channel:""}],idx:0,art:(S.match[key]||{}).art};ch=true}}if(ch)save()}).catch(()=>{});
-  fetch("playlist-data/index.json?v=1",{cache:"force-cache"}).then(r=>r.ok?r.json():[]).then(index=>{
+  if(MM_USER==="theo")fetch("match-cache.json?v=1").then(r=>r.ok?r.json():{}).then(mc=>{let ch=false;for(const k in mc){const[title,artist]=k.split("|");const key=trackKey({title,artist});if(!S.match[key]||!S.match[key].candidates||!S.match[key].candidates.length){S.match[key]={candidates:[{videoId:mc[k],title,channel:""}],idx:0,art:(S.match[key]||{}).art};ch=true}}if(ch)save()}).catch(()=>{});
+  if(MM_USER==="theo")fetch("playlist-data/index.json?v=1",{cache:"force-cache"}).then(r=>r.ok?r.json():[]).then(index=>{
     if(!Array.isArray(index)||!index.length)return;
     let changed=false;
     for(const sp of index){
@@ -3075,6 +3076,62 @@ function init(){
     get qualityLabel(){return qualityLabel},get audioEl(){return audioEl},get nextAudioEl(){return nextAudioEl},get preloadState(){return preloadState},get plannedNextIndex(){return plannedNextIndex},get aheadCache(){return aheadCache},get aheadPending(){return aheadPending},get plannedAhead(){return plannedAhead},planAheadIndices,updatePreloadIndicator,YouTubeSource,setMarquee,displayCover,invalidatePreload,preloadNextTrack};
 }
 document.addEventListener("DOMContentLoaded",init);
+</script>
+
+<div id="user-sheet" style="display:none;position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.6)">
+ <div style="position:absolute;left:16px;right:16px;bottom:24px;background:#282828;border-radius:16px;padding:20px">
+  <div style="font-size:17px;font-weight:800;margin-bottom:6px">切换用户</div>
+  <p class="help" style="margin:0 0 14px">每个用户的歌单、收藏、最近播放完全独立，互不影响。</p>
+  <button class="btn btn-green" id="switch-theo" style="width:100%;margin-bottom:8px">Theo（默认）</button>
+  <button class="btn btn-dark" id="switch-guest" style="width:100%">Guest（访客）</button>
+  <button class="btn btn-dark" id="switch-cancel" style="width:100%;margin-top:8px">取消</button>
+ </div>
+</div>
+<div id="guest-guide" style="display:none;position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.7);overflow:auto">
+ <div style="margin:48px 16px;background:#282828;border-radius:16px;padding:22px">
+  <div style="font-size:20px;font-weight:800;margin-bottom:10px">欢迎使用 My Music</div>
+  <p style="line-height:1.7;font-size:14px;color:#ddd">1. 音源已自动接入网易云，点歌即可播放，不用另外安装。<br>
+  2. 去「音乐库」粘贴 Spotify 或网易云公开歌单链接，一键导入你的歌单。<br>
+  3. 私密歌单先改公开再复制链接，导入完可改回。<br>
+  4. 搜歌在「搜索」页；播放页点「换版本」可手动选音源版本。<br>
+  5. 你的歌单只存在这台手机上，和 Theo 的完全分开。点左上角头像可切换用户。</p>
+  <button class="btn btn-green" id="guest-guide-ok" style="width:100%;margin-top:8px">开始使用</button>
+ </div>
+</div>
+<script>
+(function(){
+  var user=localStorage.getItem("mm-user")==="guest"?"guest":"theo";
+  var av=document.getElementById("user-switch");
+  if(av){av.textContent=user==="guest"?"G":"T";
+    if(user==="guest")av.style.background="linear-gradient(145deg,#7b61ff,#5a3df0)";
+    av.onclick=function(){document.getElementById("user-sheet").style.display="block"};}
+  function sw(u){localStorage.setItem("mm-user",u);location.reload()}
+  document.getElementById("switch-theo").onclick=function(){sw("theo")};
+  document.getElementById("switch-guest").onclick=function(){sw("guest")};
+  document.getElementById("switch-cancel").onclick=function(){document.getElementById("user-sheet").style.display="none"};
+  if(user==="guest"&&!localStorage.getItem("mm-guest-guided")){
+    document.getElementById("guest-guide").style.display="block";}
+  document.getElementById("guest-guide-ok").onclick=function(){
+    localStorage.setItem("mm-guest-guided","1");
+    document.getElementById("guest-guide").style.display="none";};
+  // NetEase playlist import via Worker
+  var btn=document.getElementById("ne-import-btn");
+  if(btn)btn.onclick=async function(){
+    var v=document.getElementById("ne-import-url").value.trim();
+    var m=v.match(/id=(\d+)/)||v.match(/playlist\/(\d+)/)||v.match(/^(\d+)$/);
+    if(!m){toast("没识别到网易云歌单 ID");return}
+    busy("导入网易云歌单中…");
+    try{
+      var r=await fetch(WORKER_BASE+"/netease-playlist?id="+m[1],{headers:{"X-Music-Key":WORKER_KEY}});
+      var d=await r.json();
+      if(!r.ok||!d.tracks||!d.tracks.length)throw new Error(d.error||"歌单为空或不公开");
+      S.playlists.unshift({id:uid(),name:d.name||"网易云歌单",cover:d.cover||"",tracks:d.tracks,source:"netease"});
+      save();renderPlaylists();busy(null);
+      toast("导入成功，共 "+d.tracks.length+" 首");
+      document.getElementById("ne-import-url").value="";
+    }catch(e){busy(null);toast("导入失败："+e.message,4200)}
+  };
+})();
 </script>
 </body>
 </html>
