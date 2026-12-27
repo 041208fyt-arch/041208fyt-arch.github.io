@@ -198,6 +198,7 @@ body.paused .bars i{animation-play-state:paused}
 .sheet-item{display:flex;align-items:center;gap:14px;width:100%;text-align:left;padding:14px;font-size:15px;border-radius:10px}
 .sheet-item:active{background:var(--card)}
 .sheet-item.danger{color:var(--red)}
+#sheet .sheet-sub{white-space:pre-line;overflow-wrap:anywhere;line-height:1.5;max-height:42vh;overflow:auto}
 .sheet-item svg{width:21px;height:21px;flex:none}
 #toast{position:fixed;left:50%;bottom:calc(var(--safe-b) + 150px);transform:translate(-50%,16px);z-index:95;
   background:#2e77d0;color:#fff;font-size:14px;font-weight:600;padding:11px 18px;border-radius:8px;box-shadow:var(--shadow);
@@ -1773,6 +1774,42 @@ function openSheet(title,sub,items){
   $$("#sheet [data-sheet]").forEach(el=>el.onclick=()=>{closeSheet();items[+el.dataset.sheet].fn()});
 }
 function closeSheet(){$("#sheet").classList.remove("on");$("#sheet-mask").classList.remove("on")}
+let musicFreePermissionFinish=null,musicFreeInstallFinish=null;
+function musicFreeAskPermission(pluginName,hostName){
+  return new Promise(resolve=>{
+    let settled=false,timer=null;
+    const finish=allowed=>{
+      if(settled)return;settled=true;
+      if(timer)clearTimeout(timer);
+      if(musicFreePermissionFinish===finish)musicFreePermissionFinish=null;
+      closeSheet();resolve(!!allowed);
+    };
+    musicFreePermissionFinish=finish;
+    timer=setTimeout(()=>finish(false),22000);
+    openSheet("插件网络权限",String(pluginName||"MusicFree 插件")+" 请求访问以下 HTTPS 域名：\n"+hostName+
+      "\n\n插件会把搜索词或歌曲信息发送到该域名。只允许可信的公开服务。",
+      [{label:"允许访问此域名",fn:()=>finish(true)},
+       {label:"拒绝访问",danger:true,fn:()=>finish(false)}]);
+  });
+}
+function musicFreeConfirmInstall(url,hash,hosts){
+  return new Promise(resolve=>{
+    let settled=false;
+    const finish=accepted=>{
+      if(settled)return;settled=true;
+      if(musicFreeInstallFinish===finish)musicFreeInstallFinish=null;
+      closeSheet();resolve(!!accepted);
+    };
+    musicFreeInstallFinish=finish;
+    const hostList=(hosts&&hosts.length?hosts:["暂未检测到静态域名，后续请求会逐个询问"]).join("\n");
+    openSheet("安装 MusicFree 插件",
+      "来源："+url+"\nSHA-256："+hash+"\n\n预检域名：\n"+hostList+
+      "\n\n插件会在隔离 Worker 中运行。只安装你信任的源码。",
+      [{label:"安装并运行",fn:()=>finish(true)},
+       {label:"取消",danger:true,fn:()=>finish(false)}]);
+  });
+}
+window.__musicFreeAskPermission=musicFreeAskPermission;
 function openTrackMenu(track,ctx,index){
   const items=[
     {label:isFav(track)?"取消收藏":"收藏到喜欢的歌曲",fn:()=>toggleFav(track)},
@@ -1911,9 +1948,7 @@ function init(){
     button.disabled=true;status.textContent="正在下载并检查插件源码…";
     try{
       const prepared=await MusicFreePluginRuntime.prepare(url);
-      const domains=prepared.hosts.length?prepared.hosts.join("\n"):"未检测到静态域名（插件可能使用动态地址，网络请求可能无法通过隔离策略）";
-      const accepted=confirm("将导入 MusicFree 插件。\n\n源码 SHA-256："+prepared.hash.slice(0,20)+"…\n\n检测到的 HTTPS 域名：\n"+domains+
-        "\n\n插件会收到搜索词和歌曲信息，但不能访问本网站的歌单、账号密钥或页面。仅在你信任该插件时继续。");
+      const accepted=await musicFreeConfirmInstall(url,prepared.hash,prepared.hosts);
       if(!accepted){status.textContent="已取消导入。";return}
       const record=await MusicFreePluginRuntime.activate(prepared);
       const saved={
@@ -2008,7 +2043,11 @@ function init(){
       .concat([{label:"关闭定时",fn:()=>{sleepEndsAt=0;
         $("#tool-sleep").classList.remove("on");$("#sleep-label").textContent="定时";
         toast("定时已关")}}]))};
-  $("#sheet-mask").onclick=closeSheet;
+  $("#sheet-mask").onclick=()=>{
+    closeSheet();
+    if(musicFreePermissionFinish)musicFreePermissionFinish(false);
+    if(musicFreeInstallFinish)musicFreeInstallFinish(false);
+  };
   renderPlaylists();syncPlayButtons();syncModeButtons();
   /* Discover source instances in the background before the first tap.
      This method returns cached/fallback hosts synchronously. */
