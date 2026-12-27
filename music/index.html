@@ -725,6 +725,12 @@ function retryAudioSource(id,startAt,seq){
     nextTrack(true);
   }
 }
+function curTime(){
+  if(playMode==="audio")return audioEl.currentTime||0;
+  if(playMode==="yt"&&ytReady&&ytPlayer&&ytPlayer.getCurrentTime)
+    try{return ytPlayer.getCurrentTime()||0}catch(e){}
+  return 0;
+}
 function durTime(){
   if(playMode==="audio"&&isFinite(audioEl.duration)&&audioEl.duration)return audioEl.duration;
   if(playMode==="yt"&&ytReady&&ytPlayer&&ytPlayer.getDuration)
