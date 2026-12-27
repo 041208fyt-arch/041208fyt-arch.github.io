@@ -245,6 +245,33 @@ body.paused .bars i{animation-play-state:paused}
 #panel-lyrics .lyric-plain{max-width:760px;margin:0 auto;white-space:pre-wrap;font-size:17px;line-height:1.9;color:rgba(255,255,255,.84);font-weight:550}
 #panel-lyrics .lyrics-state{max-width:520px;margin:0 auto;padding:18px 0;font-size:16px;line-height:1.65;font-weight:650;color:rgba(255,255,255,.8)}
 #panel-lyrics .lyrics-state small{display:block;margin-top:7px;font-size:12px;line-height:1.5;color:rgba(255,255,255,.52);font-weight:450}
+#panel-lyrics .lyrics-loading-state{
+  min-height:min(58vh,560px);display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:15px;text-align:center;color:rgba(255,255,255,.7);font-size:13px;font-weight:600;
+}
+#panel-lyrics .lyrics-note-icon{
+  width:66px;height:66px;display:grid;place-items:center;border-radius:50%;
+  color:rgba(255,255,255,.92);background:rgba(255,255,255,.075);
+  box-shadow:0 12px 42px rgba(0,0,0,.14);
+  animation:lyrics-note-breathe 1.9s ease-in-out infinite;
+}
+#panel-lyrics .lyrics-note-icon svg{width:31px;height:31px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+#panel-lyrics .lyrics-loading-caption{font-size:11px;font-weight:450;color:rgba(255,255,255,.44)}
+@keyframes lyrics-note-breathe{
+  0%,100%{transform:translateY(0) scale(.96);opacity:.72}
+  50%{transform:translateY(-3px) scale(1.04);opacity:1}
+}
+#panel-lyrics .lyric-word{
+  display:inline;white-space:pre-wrap;color:transparent;
+  background-image:linear-gradient(90deg,var(--lyrics-active-ink,#fff) var(--word-progress,0%),rgba(255,255,255,.62) var(--word-progress,0%));
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+}
+#panel-lyrics .lyric-line.past .lyric-word{
+  background-image:linear-gradient(90deg,rgba(255,255,255,.32),rgba(255,255,255,.32));
+}
+#panel-lyrics .lyric-line.future .lyric-word{
+  background-image:linear-gradient(90deg,rgba(255,255,255,.62),rgba(255,255,255,.62));
+}
 #panel-lyrics .lyrics-bottom-fade{
   position:absolute;left:0;right:0;bottom:0;height:calc(48px + var(--safe-b));z-index:2;pointer-events:none;
   background:linear-gradient(180deg,transparent,rgba(0,0,0,.12));
@@ -1214,6 +1241,67 @@ async function resolveMusicFreeMedia(track,signal){
   return{url:url.href,bitrate:0,codec:codec,container:suffix};
 }
 
+function parseLyricsfileScalar(value){
+  value=String(value??"").trim();
+  if(!value)return "";
+  if(value[0]==='"'&&value[value.length-1]==='"'){
+    try{return JSON.parse(value)}catch(e){return value.slice(1,-1)}
+  }
+  if(value[0]==="'"&&value[value.length-1]==="'")
+    return value.slice(1,-1).replace(/''/g,"'");
+  return value.replace(/\s+#.*$/,"").trim();
+}
+function parseLyricsfileYaml(source){
+  if(typeof source!=="string"||!source.includes("lines:"))return null;
+  const rawLines=[];let inLines=false,currentLine=null,currentWord=null,inWords=false;
+  const assign=(target,fragment)=>{
+    const m=fragment.match(/^([A-Za-z_]+):\s*(.*)$/);if(!m)return;
+    const key=m[1],value=parseLyricsfileScalar(m[2]);
+    target[key]=key==="start_ms"||key==="end_ms"?Number(value):value;
+  };
+  for(const raw of source.replace(/\r/g,"").split("\n")){
+    const trimmed=raw.trim();if(!trimmed||trimmed.startsWith("#"))continue;
+    const indent=(raw.match(/^\s*/)||[""])[0].length;
+    if(!inLines){if(trimmed==="lines:")inLines=true;continue}
+    if(indent===0)break;
+    if(indent===2&&trimmed.startsWith("- ")){
+      currentLine={words:[]};rawLines.push(currentLine);currentWord=null;inWords=false;
+      assign(currentLine,trimmed.slice(2));continue;
+    }
+    if(indent===4&&currentLine){
+      if(trimmed==="words:"){inWords=true;currentWord=null;continue}
+      inWords=false;currentWord=null;assign(currentLine,trimmed);continue;
+    }
+    if(indent===6&&inWords&&currentLine&&trimmed.startsWith("- ")){
+      currentWord={};currentLine.words.push(currentWord);assign(currentWord,trimmed.slice(2));continue;
+    }
+    if(indent===8&&inWords&&currentWord)assign(currentWord,trimmed);
+  }
+  const lines=rawLines.map((line,index)=>{
+    const validWords=(Array.isArray(line.words)?line.words:[])
+      .filter(word=>typeof word.text==="string"&&Number.isFinite(word.start_ms)&&word.start_ms>=0)
+      .sort((a,b)=>a.start_ms-b.start_ms);
+    const joined=validWords.map(word=>word.text).join("");
+    const text=String(line.text||joined).trim();
+    const normalize=value=>String(value||"").normalize("NFC").replace(/\s+/g," ").trim();
+    const wordsMatch=validWords.length>0&&normalize(joined)===normalize(text);
+    const nextLine=rawLines[index+1];
+    const startMs=Number.isFinite(line.start_ms)?line.start_ms:(validWords[0]?.start_ms);
+    const endMs=Number.isFinite(line.end_ms)?line.end_ms:
+      (Number.isFinite(nextLine?.start_ms)?nextLine.start_ms:null);
+    if(!Number.isFinite(startMs)||!text)return null;
+    const words=wordsMatch?validWords.map((word,wordIndex)=>{
+      const nextWord=validWords[wordIndex+1];
+      let wordEnd=Number.isFinite(word.end_ms)?word.end_ms:
+        (Number.isFinite(nextWord?.start_ms)?nextWord.start_ms:
+          (Number.isFinite(endMs)?endMs:null));
+      if(!Number.isFinite(wordEnd)||wordEnd<=word.start_ms)wordEnd=null;
+      return{text:word.text,t:word.start_ms/1000,end:wordEnd==null?null:wordEnd/1000};
+    }):null;
+    return{t:startMs/1000,end:Number.isFinite(endMs)&&endMs>startMs?endMs/1000:null,text,words};
+  }).filter(Boolean).sort((a,b)=>a.t-b.t);
+  return lines.length?lines:null;
+}
 const LyricsSource={
   async get(track){
     const artist=(track.artist||"").split(",")[0].trim();
@@ -1222,21 +1310,32 @@ const LyricsSource={
     let d=null;
     const tryGet=async(withDur)=>{
       const url=`https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}${withDur&&dur?"&duration="+dur:""}`;
-      const r=await fetch(url);return r.ok?r.json():null};
-    d=await tryGet(true)||await tryGet(false);
-    if(!d||(!d.syncedLyrics&&!d.plainLyrics)){
-      const r=await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(artist+" "+title)}`);
-      if(r.ok){const arr=await r.json();
-        const cand=(Array.isArray(arr)?arr:[]).filter(x=>x.syncedLyrics||x.plainLyrics)
-          .sort((a,b)=>Math.abs((a.duration||0)-dur)-Math.abs((b.duration||0)-dur));
-        if(cand.length)d=cand[0];}
+      const response=await fetch(url,{headers:{"Accept":"application/json"}});
+      return response.ok?response.json():null;
+    };
+    d=await tryGet(true);
+    if(!d||(!d.syncedLyrics&&!d.plainLyrics&&!d.lyricsfile))d=await tryGet(false)||d;
+    if(!d||(!d.syncedLyrics&&!d.plainLyrics&&!d.lyricsfile)){
+      const response=await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(artist+" "+title)}`);
+      if(response.ok){
+        const results=await response.json();
+        const candidates=(Array.isArray(results)?results:[])
+          .filter(item=>item.syncedLyrics||item.plainLyrics||item.lyricsfile)
+          .sort((a,b)=>Math.abs((a.duration||0)-Number(dur||0))-Math.abs((b.duration||0)-Number(dur||0)));
+        if(candidates.length)d=candidates[0];
+      }
     }
     if(!d)throw new Error("no lyrics");
+    if(d.lyricsfile){
+      const wordLines=parseLyricsfileYaml(d.lyricsfile);
+      if(wordLines&&wordLines.some(line=>line.words&&line.words.length))
+        return{type:"word-synced",lines:wordLines};
+    }
     if(d.syncedLyrics){
       const lines=[];
       for(const line of d.syncedLyrics.split("\n")){
         const m=line.match(/\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)/);
-        if(m&&m[3].trim())lines.push({t:+m[1]*60+ +m[2],text:m[3].trim()});
+        if(m&&m[3].trim())lines.push({t:+m[1]*60+ +m[2],text:m[3].trim(),words:null});
       }
       if(lines.length)return{type:"synced",lines};
     }
@@ -2502,7 +2601,7 @@ async function loadLyrics(track){
   const key=trackKey(track);lyricsForKey=key;lyricsData=null;lyricIdx=-1;
   $("#lyrics-track-title").textContent=track.title||"—";
   $("#lyrics-track-artist").textContent=track.artist||"—";
-  $("#lyrics-body").innerHTML='<div class="lyrics-state">正在准备歌词<small>正在寻找与播放进度同步的歌词…</small></div>';
+  $("#lyrics-body").innerHTML='<div class="lyrics-loading-state" role="status" aria-live="polite"><div class="lyrics-note-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M12 23V7l15-3v16"/><circle cx="8" cy="24" r="4"/><circle cx="23" cy="21" r="4"/></svg></div><div>正在寻找歌词</div><div class="lyrics-loading-caption">正在匹配这首歌的同步歌词</div></div>';
   let d;
   try{
     d=await LyricsSource.get(track);
@@ -2517,10 +2616,14 @@ async function loadLyrics(track){
   try{
     if(!d||!["synced","plain"].includes(d.type))throw new Error("歌词数据格式不受支持");
     lyricsData=d;
-    if(d.type==="synced"){
+    if(d.type==="synced"||d.type==="word-synced"){
       if(!Array.isArray(d.lines)||!d.lines.length)throw new Error("同步歌词为空");
-      $("#lyrics-body").innerHTML=d.lines.map((l,i)=>
-        '<div class="lyric-line future" data-t="'+Number(l.t)+'" data-i="'+i+'">'+esc(l.text)+'</div>').join("");
+      $("#lyrics-body").innerHTML=d.lines.map((line,index)=>{
+        const content=Array.isArray(line.words)&&line.words.length
+          ?line.words.map(word=>'<span class="lyric-word future" data-word-start="'+Number(word.t)+'" data-word-end="'+(Number.isFinite(word.end)?word.end:"")+'">'+esc(word.text)+'</span>').join("")
+          :esc(line.text);
+        return '<div class="lyric-line future" data-t="'+Number(line.t)+'" data-i="'+index+'">'+content+'</div>';
+      }).join("");
       $$("#lyrics-body .lyric-line").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
     }else{
       $("#lyrics-body").innerHTML='<div class="lyric-plain">'+esc(d.text)+'</div>';
@@ -2532,13 +2635,38 @@ async function loadLyrics(track){
       $("#lyrics-body").innerHTML='<div class="lyrics-state">歌词已找到，但显示失败<small>请重新打开歌词页面；问题已记录到控制台。</small></div>';
   }
 }
+function updateWordHighlights(currentTime,lineElement){
+  if(!lineElement)return;
+  const words=[...lineElement.querySelectorAll(".lyric-word")];
+  words.forEach(element=>{
+    const start=Number(element.dataset.wordStart),end=element.dataset.wordEnd===""?NaN:Number(element.dataset.wordEnd);
+    let progress=0,state="future";
+    if(currentTime>=start){
+      if(Number.isFinite(end)&&end>start){
+        progress=Math.max(0,Math.min(1,(currentTime-start)/(end-start)));
+        state=currentTime>=end?"past":"cur";
+      }else{
+        progress=1;state="cur";
+      }
+    }
+    element.style.setProperty("--word-progress",(progress*100).toFixed(1)+"%");
+    if(element.dataset.wordState!==state){
+      element.dataset.wordState=state;
+      element.classList.remove("past","cur","future");element.classList.add(state);
+    }
+  });
+}
 function syncLyric(cur,force=false){
   if(!lyricsData||lyricsData.type!=="synced")return;
   let idx=-1;
   for(let i=0;i<lyricsData.lines.length;i++){
     if(lyricsData.lines[i].t<=cur)idx=i;else break;
   }
-  if(idx===lyricIdx&&!force)return;
+  if(idx===lyricIdx&&!force){
+    if(lyricsData.type==="word-synced"&&idx>=0)
+      updateWordHighlights(cur,$$("#lyrics-body .lyric-line")[idx]);
+    return;
+  }
   lyricIdx=idx;
   const lines=$$("#lyrics-body .lyric-line");
   lines.forEach((el,i)=>{
@@ -2546,6 +2674,7 @@ function syncLyric(cur,force=false){
     el.classList.remove("cur","past","future");el.classList.add(state);
     if(i===idx)el.setAttribute("aria-current","true");else el.removeAttribute("aria-current");
   });
+  if(lyricsData.type==="word-synced"&&idx>=0)updateWordHighlights(cur,lines[idx]);
   const panel=$("#panel-lyrics"),body=$("#lyrics-body");
   if(idx>=0&&lines[idx]&&panel.classList.contains("on")&&Date.now()>=lyricsManualUntil){
     requestAnimationFrame(()=>{
@@ -2555,6 +2684,11 @@ function syncLyric(cur,force=false){
     });
   }
 }
+setInterval(()=>{
+  if(!lyricsData||lyricsData.type!=="word-synced"||!$("#panel-lyrics").classList.contains("on"))return;
+  const active=$$("#lyrics-body .lyric-line")[lyricIdx];
+  if(active)updateWordHighlights(curTime(),active);
+},50);
 </script>
 <script>
 /* ============ UI ============ */
