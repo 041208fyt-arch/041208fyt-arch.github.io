@@ -179,6 +179,43 @@
     configs.set(item.platform, Object.assign({}, item));
   }
 
+  function isBlockedHost(host) {
+    host = String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+    if (host === "::" || host === "::1" || host.startsWith("fe80:") || host.startsWith("fc") ||
+        host.startsWith("fd") || host.startsWith("::ffff:")) return true;
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+      const p = host.split(".").map(Number);
+      return p[0] === 0 || p[0] === 10 || p[0] === 127 ||
+        (p[0] === 169 && p[1] === 254) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
+        (p[0] === 192 && p[1] === 168) || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) || p[0] >= 224;
+    }
+    return false;
+  }
+
+  function authorizePlaybackUrl(platform, value) {
+    let url;
+    try { url = new URL(value); } catch (e) { throw new Error("插件返回的播放地址无效"); }
+    if (url.protocol !== "https:") throw new Error("插件返回的播放地址不是 HTTPS");
+    const host = url.hostname.toLowerCase();
+    if (isBlockedHost(host)) throw new Error("插件返回的播放地址指向本地或内网地址，已阻止");
+    const config = configs.get(platform);
+    if (!config) throw new Error("插件配置不存在，请重新安装");
+    if ((config.hosts || []).some(function (base) { return String(base || "").toLowerCase() === host; })) return true;
+    const pluginName = config.name || platform;
+    const consent = !!global.confirm(pluginName + " 返回的音频地址需要连接新域名：\n" +
+      host + "\n\n播放器会直接从该 HTTPS 域名读取音频。是否允许？");
+    if (!consent) return false;
+    config.hosts = Array.from(new Set([...(config.hosts || []), host]));
+    const activeRecord = active.get(platform);
+    if (activeRecord) {
+      if (activeRecord.hosts && activeRecord.hosts.indexOf(host) < 0) activeRecord.hosts.push(host);
+      try { activeRecord.worker.postMessage({ type: "allow-host", host: host }); } catch (e) {}
+    }
+    try { global.dispatchEvent(new CustomEvent("musicfree-plugin-host-granted", { detail: { platform: platform, host: host } })); } catch (e) {}
+    return true;
+  }
+
   async function ensure(platform) {
     const current = active.get(platform);
     if (current && current.worker && current.ready) return current;
@@ -201,15 +238,28 @@
     if (options.signal && options.signal.aborted) throw new DOMException("Aborted", "AbortError");
     const id = nextCallId++;
     return new Promise(function (resolve, reject) {
+      const timeoutMs = Math.max(1000, Math.min(20000, Number(options.timeoutMs || 10000)));
+      const cleanup = function (pending) {
+        clearTimeout(pending.timer);
+        if (pending.signal && pending.abort) pending.signal.removeEventListener("abort", pending.abort);
+      };
       const timer = setTimeout(function () {
+        const pending = record.pending.get(id);
+        if (!pending) return;
         record.pending.delete(id);
+        cleanup(pending);
+        try { record.worker.postMessage({ type: "cancel", id: id }); } catch (e) {}
         terminate(record, "插件调用超时");
         active.delete(platform);
-        reject(new Error("插件调用超时（" + (options.timeoutMs || 10000) + " ms）"));
-      }, Math.max(1000, Math.min(20000, Number(options.timeoutMs || 10000))));
+        reject(new Error("插件调用超时（" + timeoutMs + " ms）"));
+      }, timeoutMs);
       const abort = function () {
-        terminate(record, "搜索已取消");
-        active.delete(platform);
+        const pending = record.pending.get(id);
+        if (!pending) return;
+        record.pending.delete(id);
+        cleanup(pending);
+        try { record.worker.postMessage({ type: "cancel", id: id }); } catch (e) {}
+        reject(new DOMException("Aborted", "AbortError"));
       };
       record.pending.set(id, {
         resolve: resolve, reject: reject, timer: timer,
@@ -241,6 +291,7 @@
     call: call,
     remove: remove,
     normaliseUrl: normaliseUrl,
+    authorizePlaybackUrl: authorizePlaybackUrl,
     get: function (platform) { return configs.get(platform) || null; },
     list: function () { return Array.from(configs.values()); }
   };
