@@ -233,18 +233,19 @@ async function raceInstances(path, transform, deadline) {
       requests.push(backup);
     }
 
-    // On a cold isolate the cached list may only contain the fallback host.
-    // As soon as discovery completes, add new nodes to this same request.
+    // If discovery completed while getInstances() was yielding, use its new
+    // list immediately; otherwise join the same in-flight discovery promise.
+    const launchDiscovered = (refreshed) => {
+      if (settled) throw new DOMException("Aborted", "AbortError");
+      const known = new Set(bases);
+      const extra = (refreshed || []).filter((base) => !known.has(base)).slice(0, 4);
+      if (!extra.length) throw new Error("没有发现其他音源实例");
+      return Promise.any(extra.map(attempt));
+    };
+    const alreadyDiscovered = (instanceCache.list || []).filter((base) => !bases.includes(base));
+    if (alreadyDiscovered.length) requests.push(launchDiscovered(alreadyDiscovered));
     const discovery = instanceCache.promise;
-    if (discovery) {
-      requests.push(discovery.then((refreshed) => {
-        if (settled) throw new DOMException("Aborted", "AbortError");
-        const known = new Set(bases);
-        const extra = (refreshed || []).filter((base) => !known.has(base)).slice(0, 4);
-        if (!extra.length) throw new Error("没有发现其他音源实例");
-        return Promise.any(extra.map(attempt));
-      }));
-    }
+    if (discovery) requests.push(discovery.then(launchDiscovered));
 
     return await Promise.any(requests);
   } catch (e) {
