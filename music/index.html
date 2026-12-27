@@ -1582,9 +1582,15 @@ async function resolveAhead(index,seq){
       if(!videoId||controller.signal.aborted||seq!==aheadSeq)return;
       const fmt=await YouTubeSource.audioFormat(videoId);
       if(controller.signal.aborted||seq!==aheadSeq)return;
+      let urlExpiry=Number(fmt.expiresAt)||0;
+      if(!urlExpiry){
+        try{const seconds=Number(new URL(fmt.url).searchParams.get("expire"))||0;
+          if(seconds>0)urlExpiry=seconds*1000}catch(e){}
+      }
+      const softExpiry=Date.now()+3.5*60*1000;
       const rec={index,key,videoId,fmt,providerId:String(track.providerId||"youtube"),
         ready:true,buffered:false,bufferedSeconds:0,readyState:0,prebufferLimited:false,
-        warm:false,expiresAt:Date.now()+3.5*60*1000};
+        warm:false,expiresAt:Math.min(softExpiry,urlExpiry>0?urlExpiry-20000:softExpiry)};
       aheadCache.set(key,rec);
       if(plannedAhead[0]===index){
         preloadState=rec;preloadPendingKey="";
