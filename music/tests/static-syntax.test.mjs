@@ -38,6 +38,9 @@ test("rate limits and response headers are configured", () => {
   assert.match(wrangler, /name = "MM_STREAM_RATE_LIMIT"/);
   assert.match(worker, /Access-Control-Expose-Headers/);
   assert.match(worker, /await isRequestRateLimited/);
+  assert.match(worker, /getRateLimitKey\(url\.searchParams\.get\("cid"\), ip\)/);
+  assert.match(html, /WORKER_CLIENT_ID/);
+  assert.match(html, /workerRequestUrl\(path\)/);
 });
 
 test("zoom and reduced-motion accessibility safeguards are present", () => {
