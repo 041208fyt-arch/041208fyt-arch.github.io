@@ -2579,14 +2579,14 @@ async function playAt(index,{fromHistory=false}={}){
       const query=(currentTrack.title||"")+" "+(currentTrack.artist||"");
       let items=[];
       try{
-        const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-          [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
-        items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
+        const wd=await workerGet("/netease-search?q="+encodeURIComponent(query.trim()),{signal:controller.signal,timeoutMs:8000});
+        items=(wd.songs||[]).map(s=>({id:s.id,title:s.title,artist:s.artist,duration:s.duration,album:s.album,artwork:s.cover,extra:{source:"netease",url_id:s.id}}));
       }catch(e){}
       if(!items.length){
         try{
-          const wd=await workerGet("/netease-search?q="+encodeURIComponent(query.trim()),{signal:controller.signal,timeoutMs:8000});
-          items=(wd.songs||[]).map(s=>({id:s.id,title:s.title,artist:s.artist,duration:s.duration,album:s.album,artwork:s.cover,extra:{source:"netease",url_id:s.id}}));
+          const result=await MusicFreePluginRuntime.call(rec.platform,"search",
+            [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
+          items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
         }catch(e){}
       }
       if(seq!==matchSeq||controller.signal.aborted)return;
