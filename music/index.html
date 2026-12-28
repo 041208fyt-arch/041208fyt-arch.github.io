@@ -1843,6 +1843,7 @@ let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEnd
 let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1,preloadController=null;
 let aheadCache=new Map(),aheadPending=new Map(),plannedAhead=[],aheadSeq=0,preloadDiagnostics=new Map();
 let currentSwitchDiag=null,lastSwitchDiagText="";
+let activePlaybackDiag=null;
 
 let ytScriptLoading=false;
 function loadYT(){
@@ -1907,6 +1908,11 @@ function bindAudioEvents(el){
     if(isCurrentAudioEvent(el)){
       enforceNormalAudioPitch(el,"playing");
       recordAudioPitchDiagnostic(el,"playing");
+      if(activePlaybackDiag&&activePlaybackDiag.playSeq===playSeq&&activePlaybackDiag.waiting){
+        activePlaybackDiag.steps.push({stage:"audio-playing",
+          ms:Math.round(performance.now()-activePlaybackDiag.startedAt)});
+        activePlaybackDiag.finish(activePlaybackDiag.source==="youtube"?"youtube-fallback-playing":"netease-playing");
+      }
       audioUnlockedEls.add(el);
       if(currentSwitchDiag&&currentSwitchDiag.el===el){
         const diag=currentSwitchDiag.diag;
@@ -1946,7 +1952,15 @@ function bindAudioEvents(el){
     if(isCurrentAudioEvent(el)){clearPlaybackWatchdog();onTrackEnded()}
   });
   el.addEventListener("error",()=>{
-    if(isCurrentAudioEvent(el))retryAudioSource(currentVideoId,el.currentTime||0,playSeq);
+    if(isCurrentAudioEvent(el)){
+      if(activePlaybackDiag&&activePlaybackDiag.playSeq===playSeq){
+        const mediaError=el.error;
+        activePlaybackDiag.steps.push({stage:"audio-element-error",
+          code:mediaError&&mediaError.code||0,
+          message:mediaError&&mediaError.message||"media element error"});
+      }
+      retryAudioSource(currentVideoId,el.currentTime||0,playSeq);
+    }
   });
 }
 bindAudioEvents(audioEl);bindAudioEvents(nextAudioEl);
@@ -1990,6 +2004,8 @@ function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=nu
   audioEl.play().catch(err=>{
     if(!isCurrentAudioEvent())return;
     if(err&&err.name==="NotAllowedError"){
+      if(activePlaybackDiag&&activePlaybackDiag.playSeq===playSeq)
+        activePlaybackDiag.finish("autoplay-blocked",err);
       clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(false);
       toast("浏览器阻止了自动播放，请再点一次播放");
     }else if(err&&err.name!=="AbortError"){
@@ -2601,6 +2617,8 @@ function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
+  if(activePlaybackDiag&&typeof activePlaybackDiag.finish==="function")
+    activePlaybackDiag.finish("superseded");
   if(activeMatchController)activeMatchController.abort();
   const controller=new AbortController();
   activeMatchController=controller;
@@ -2609,16 +2627,19 @@ async function playAt(index,{fromHistory=false}={}){
   const seq=++matchSeq;
   qIndex=index;currentTrack=queue[index];
   const diagStartedAt=performance.now(),diagSteps=[];
-  let diagLogged=false;
+  let diagLogged=false,diagAwaitingAudio=false;
   const finishPlaybackDiag=(result,error=null)=>{
     if(diagLogged)return;
-    diagLogged=true;
+    diagLogged=true;diagAwaitingAudio=false;
     console.info("[My Music] 播放链路诊断",{
       title:currentTrack&&currentTrack.title||"",artist:currentTrack&&currentTrack.artist||"",
       totalMs:Math.round(performance.now()-diagStartedAt),result,steps:diagSteps,
       error:error?String(error&&error.message||error):""
     });
+    if(activePlaybackDiag&&activePlaybackDiag.finish===finishPlaybackDiag)activePlaybackDiag=null;
   };
+  activePlaybackDiag={playSeq,startedAt:diagStartedAt,steps:diagSteps,
+    finish:finishPlaybackDiag,waiting:false,source:"netease"};
   setTrackLoading(true,"网易云匹配中…");
   playedSet.add(index);
   if(!fromHistory&&history[history.length-1]!==index)history.push(index);
@@ -2703,8 +2724,8 @@ async function playAt(index,{fromHistory=false}={}){
     save();
     currentProviderId=choice.providerId;
     currentVideoId=choice.uri||choice.id;
+    diagAwaitingAudio=true;activePlaybackDiag.waiting=true;activePlaybackDiag.source="netease";
     startAudio(fmt,currentVideoId,0);
-    finishPlaybackDiag("netease-audio-started");
   }catch(error){
     if(seq!==matchSeq||controller.signal.aborted)return;
     diagSteps.push({stage:"netease-failed",error:String(error&&error.message||error)});
@@ -2723,8 +2744,9 @@ async function playAt(index,{fromHistory=false}={}){
       if(!backupFormat||!backupFormat.url)throw new Error("YouTube 备用音频格式解析失败");
       if(seq!==matchSeq||controller.signal.aborted)return;
       currentProviderId="youtube";currentVideoId=backup.videoId;
+      diagSteps.push({stage:"youtube-fallback",reason:String(error&&error.message||error)});
+      diagAwaitingAudio=true;activePlaybackDiag.waiting=true;activePlaybackDiag.source="youtube";
       startAudio(backupFormat,backup.videoId,0);
-      finishPlaybackDiag("youtube-fallback",error);
       toast("网易云失败："+(error&&error.message||error)+"；已切换 YouTube",6000);
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
@@ -2733,7 +2755,7 @@ async function playAt(index,{fromHistory=false}={}){
       toast("网易云失败："+(error.message||"未知")+"；YouTube备用："+(backupError.message||"不可用"),8000);
     }
   }finally{
-    if(!diagLogged)finishPlaybackDiag(controller.signal.aborted?"aborted":"ended-without-playback");
+    if(!diagLogged&&!diagAwaitingAudio)finishPlaybackDiag(controller.signal.aborted?"aborted":"ended-without-playback");
     if(activeMatchController===controller)activeMatchController=null;
   }
 }
