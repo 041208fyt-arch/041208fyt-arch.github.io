@@ -1451,7 +1451,7 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const versionMismatch=wantedVersion.join("|")!==candidateVersion.join("|");
   if(versionMismatch)score-=42;
 
-  const titlePass=titleSimilarity>=.88;
+  const titlePass=exactTitle||titleSimilarity>=.92;
   // No source artist metadata means the identity cannot be verified safely.
   // Keep those results visible to manual selection, but never auto-play them.
   const artistPass=wantedArtists.length
