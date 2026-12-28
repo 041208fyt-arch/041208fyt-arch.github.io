@@ -1214,7 +1214,7 @@ function splitMusicMatchArtists(value){
   const source=Array.isArray(value)?value:[value];
   return source.flatMap(part=>{
     const raw=part&&typeof part==="object"?(part.name||part.artistName||""):part;
-    return String(raw||"").split(/\s*(?:,|，|、|&|;|\+|\/|＆)\s*|\s+(?:feat(?:uring)?|ft\.?|with|and)\s+/i);
+    return String(raw||"").split(/\s*(?:,|，|、|&|;|\+|\/|＆)\s*|\s+(?:feat(?:uring)?\.?|ft\.?|with|and)\s+/i);
   }).map(normalizeMusicMatchText).filter(name=>name&&name!=="unknownartist"&&name!=="未知歌手");
 }
 function musicTitleSimilarity(a,b){
