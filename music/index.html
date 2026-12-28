@@ -2648,11 +2648,13 @@ async function prematchNextNetease(){
     }
   }catch(error){console.warn("prematchNextNetease failed",error)}
 }
-function preloadNextTrack(){setTimeout(prematchNextNetease,800);
-  /* YouTube-specific next-track preloading is intentionally disabled:
-     NetEase plugin playback resolves and streams its own media URLs. */
-  plannedAhead=[];plannedNextIndex=-1;
+function preloadNextTrack(){
+  /* Freeze the exact upcoming item from the queue order before doing network work.
+     Shuffle order is generated once when shuffle is enabled, not per track. */
+  plannedAhead=planAheadIndices(1);
+  plannedNextIndex=plannedAhead.length?plannedAhead[0]:-1;
   updatePreloadIndicator();
+  if(plannedNextIndex>=0)setTimeout(prematchNextNetease,180);
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
@@ -2718,11 +2720,12 @@ async function playAt(index,{fromHistory=false}={}){
       diagSteps.push({stage:"match-selected",source:"cached-or-explicit",platform:rec.platform});
     }
     if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
-    let fmt=null;
+    let fmt=null,preResolvedRecord=null;
     if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)){
       const ageMs=Date.now()-preResolvedNext.at;
       if(ageMs<120000){
-        fmt=preResolvedNext.fmt;preResolvedNext=null;
+        preResolvedRecord=preResolvedNext;
+        fmt=preResolvedRecord.fmt;preResolvedNext=null;
         diagSteps.push({stage:"pre-resolved-cache",status:"hit",ageMs,source:fmt&&fmt.source||"unknown"});
       }else{
         preResolvedNext=null;
@@ -2757,7 +2760,13 @@ async function playAt(index,{fromHistory=false}={}){
     currentProviderId=choice.providerId;
     currentVideoId=choice.uri||choice.id;
     diagAwaitingAudio=true;activePlaybackDiag.waiting=true;activePlaybackDiag.source="netease";
-    startAudio(fmt,currentVideoId,0);
+    /* Reuse the already loaded second audio element. This avoids resolving the
+       same stream again and lets Safari continue from its prepared media buffer. */
+    const preparedEl=preResolvedRecord&&nextAudioEl&&
+      (nextAudioEl.currentSrc===fmt.url||nextAudioEl.src===fmt.url)?nextAudioEl:null;
+    const preparedBuffered=!!(preparedEl&&preparedEl.readyState>=2&&
+      (preparedEl.buffered.length>0&&preparedEl.buffered.end(preparedEl.buffered.length-1)>0));
+    startAudio(fmt,currentVideoId,0,preparedEl,preparedBuffered,preparedEl&&preResolvedRecord.diag||null);
   }catch(error){
     if(seq!==matchSeq||controller.signal.aborted)return;
     diagAwaitingAudio=false;
@@ -3869,8 +3878,10 @@ function renderQueue(){
   const body=$("#queue-body");
   bindQueueDrag(body);
   if(!queue.length){body.innerHTML='<p class="sub">队列是空的</p>';return}
+  /* Render the same materialized order that nextIndex() consumes. */
   const order=S.shuffle&&shuffleOrder.length?[qIndex,...shuffleOrder.filter(x=>x!==qIndex)]:queue.map((_,i)=>i);
-  body.innerHTML=order.map(i=>{const t=queue[i];return `${i===qIndex?'<div class="q-sec">Now playing</div>':i===qIndex+1?'<div class="q-sec">Next up</div>':""}
+  const nextUpIndex=order.length>1?order[1]:-1;
+  body.innerHTML=order.map(i=>{const t=queue[i];return `${i===qIndex?'<div class="q-sec">Now playing</div>':i===nextUpIndex?'<div class="q-sec">Next up</div>':""}
     <div class="q-row ${i===qIndex?"cur":""}" data-queue-index="${i}">
       ${coverImg(t)}
       <div class="meta" data-qplay="${i}"><div class="tt">${esc(t.title)}</div>
