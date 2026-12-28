@@ -74,7 +74,13 @@ test("upstream proxy stops on a redirect outside googlevideo", async () => {
   }
 });
 
-test("Cloudflare rate-limit bindings are used when configured", async () => {
+test("new browsers use independent rate-limit keys, with IP fallback for older pages", async () => {
+  const firstBrowser = "0123456789abcdef0123456789abcdef";
+  const secondBrowser = "fedcba9876543210fedcba9876543210";
+  assert.equal(getRateLimitKey(firstBrowser, "203.0.113.7"), "browser:" + firstBrowser);
+  assert.equal(getRateLimitKey(secondBrowser, "203.0.113.7"), "browser:" + secondBrowser);
+  assert.equal(getRateLimitKey("invalid", "203.0.113.7"), "legacy-ip:203.0.113.7");
+
   let observedKey = "";
   const env = {
     MM_API_RATE_LIMIT: {
@@ -84,8 +90,9 @@ test("Cloudflare rate-limit bindings are used when configured", async () => {
       }
     }
   };
-  assert.equal(await isRequestRateLimited(env, "203.0.113.7", false), true);
-  assert.equal(observedKey, "203.0.113.7");
+  const key = getRateLimitKey(firstBrowser, "203.0.113.7");
+  assert.equal(await isRequestRateLimited(env, key, false), true);
+  assert.equal(observedKey, "browser:" + firstBrowser);
 });
 
 test("the local fallback tracks different rate-limit scopes independently", () => {
