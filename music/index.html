@@ -1325,6 +1325,12 @@ function normalizeMusicMatchTitle(value){
     .replace(/\s*[-–—]\s*(?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)\s*$/ig,"")
     .replace(/\s+/g," ").trim());
 }
+function normalizeMusicMatchTitleBase(value){
+  return normalizeMusicMatchTitle(value).replace(
+    /(?:liveversion|liverecording|concert|live|remix|rework|bootleg|acoustic|instrumental|karaoke|nightcore|sloweddown|slowed|speedup|spedup|radioedit|demo|cover|remaster|remastered|现场版|现场|演唱会|实况|混音|重混|不插电|原声版|伴奏|卡拉ok|翻唱|加速版|变速版|降速|重制版)$/u,
+    ""
+  );
+}
 function splitMusicMatchArtists(value){
   const parts=splitMusicArtistDisplay(value),result=[],seen=new Set();
   for(const part of parts){
@@ -1417,6 +1423,10 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const wantedTitle=normalizeMusicMatchTitle(wanted&&wanted.title);
   const candidateTitle=normalizeMusicMatchTitle(candidate&&candidate.title);
   const titleSimilarity=musicTitleSimilarity(wantedTitle,candidateTitle);
+  const wantedBaseTitle=normalizeMusicMatchTitleBase(wanted&&wanted.title);
+  const candidateBaseTitle=normalizeMusicMatchTitleBase(candidate&&candidate.title);
+  const baseTitleSimilarity=musicTitleSimilarity(wantedBaseTitle,candidateBaseTitle);
+  const sameBaseTitle=!!wantedBaseTitle&&wantedBaseTitle===candidateBaseTitle;
   const exactTitle=!!wantedTitle&&wantedTitle===candidateTitle;
   const wantedArtists=splitMusicMatchArtists(wanted&&wanted.artist);
   const candidateArtists=splitMusicMatchArtists(candidate&&candidate.artist);
@@ -1461,7 +1471,7 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const artistPass=wantedArtists.length>0&&primaryArtistMatch;
   const titlePass=exactTitle||titleSimilarity>=.96;
   const accepted=titlePass&&artistPass&&!versionMismatch&&!durationMismatch&&score>=150;
-  return{score,titleSimilarity,exactTitle,titlePass,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
+  return{score,titleSimilarity,baseTitleSimilarity,sameBaseTitle,exactTitle,titlePass,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
     artistOverlapRatio,candidateHasArtist,
     matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
     durationDiff,durationMismatch,versionMismatch,wantedVersion,candidateVersion,artistPass,accepted};
@@ -1477,11 +1487,14 @@ function bestMusicFreeCandidate(wanted,items,record){
 function isRelevantMusicFreeCandidate(match){
   if(!match)return false;
   if(match.accepted)return true;
+  // Same base song with a different recording/version remains manually selectable.
+  if(match.sameBaseTitle&&match.artistOverlap>0)return true;
   if(match.exactTitle){
     return match.artistOverlap>0||
       (!match.candidateHasArtist&&match.durationDiff!==null&&match.durationDiff<=12);
   }
-  return match.titleSimilarity>=.78&&match.primaryArtistMatch;
+  // Fuzzy titles need a verified primary artist and a high similarity score.
+  return match.titleSimilarity>=.90&&match.primaryArtistMatch;
 }
 
 function musicFreePageIsEnd(root,outer){
