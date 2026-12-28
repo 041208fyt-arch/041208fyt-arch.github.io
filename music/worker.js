@@ -902,6 +902,36 @@ async function handleNeteaseUrl(origin, url) {
   return errorResponse(origin, 404, "no_url", "所有引擎都拿不到播放链接");
 }
 
+async function handleUnblock(origin, url) {
+  const title = url.searchParams.get("title") || "";
+  const artist = url.searchParams.get("artist") || "";
+  const duration = Number(url.searchParams.get("duration")) || 0;
+  if (!title) return errorResponse(origin, 400, "bad_title", "缺少歌名");
+  const q = encodeURIComponent((title + " " + artist).trim());
+  const searchUrl = "https://search.kuwo.cn/r.s?all=" + q + "&ft=music&itemset=ft&client=kt&pn=0&rn=10&rformat=json&encoding=utf8";
+  const sr = await fetch(searchUrl, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(6000) });
+  const text = await sr.text();
+  let data; try { data = JSON.parse(text.replace(/'/g, '"')); } catch { data = null; }
+  const list = (data && data.abslist) || [];
+  const norm = v => String(v || "").toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, "");
+  const wantTitle = norm(title), wantArtist = norm(artist.split(",")[0]);
+  let best = null;
+  for (const item of list) {
+    if (norm(item.SONGNAME) !== wantTitle) continue;
+    if (wantArtist && !norm(item.ARTIST).includes(wantArtist) && !wantArtist.includes(norm(item.ARTIST))) continue;
+    const dur = Number(item.DURATION) || 0;
+    if (duration && Math.abs(dur - duration) > 8) continue;
+    best = item; break;
+  }
+  if (!best) return errorResponse(origin, 404, "no_match", "酷我没有匹配版本");
+  const rid = String(best.MUSICRID || "").replace("MUSIC_", "") || best.DC_TARGETID;
+  const anti = "https://antiserver.kuwo.cn/anti.s?format=mp3&rid=MUSIC_" + rid + "&type=convert_url&response=res";
+  const ar = await fetch(anti, { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
+  const loc = ar.headers.get("Location") || "";
+  if (!loc.includes(".mp3")) return errorResponse(origin, 404, "no_url", "酷我取链失败");
+  return jsonResponse(origin, 200, { url: loc, source: "kuwo", title: best.SONGNAME, artist: best.ARTIST });
+}
+
 export default {
   async fetch(request, env, ctx) { globalThis.__env = env;
     const url = new URL(request.url);
@@ -927,6 +957,9 @@ export default {
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
+      if (url.pathname === "/unblock") {
+        return await handleUnblock(origin, url);
+      }
       if (url.pathname === "/netease-url") {
         return await handleNeteaseUrl(origin, url);
       }

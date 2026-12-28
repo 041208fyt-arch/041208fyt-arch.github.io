@@ -1418,6 +1418,12 @@ async function resolveMusicFreeMedia(track,signal){
           if(d&&d.url)media={url:d.url};
         }catch(e){}
       }
+      if(!media){
+        try{
+          const d=await workerGet("/unblock?title="+encodeURIComponent(track.title||"")+"&artist="+encodeURIComponent(track.artist||"")+"&duration="+Math.round((track.durationMs||0)/1000),{signal,timeoutMs:9000});
+          if(d&&d.url)media={url:d.url};
+        }catch(e){}
+      }
     }
     if(!media&&lastError)throw new Error("插件音源解析失败："+(lastError.message||"请检查插件兼容性"));
   }
