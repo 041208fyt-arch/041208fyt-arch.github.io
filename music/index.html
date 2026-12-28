@@ -2600,7 +2600,8 @@ async function prematchNextNetease(){
       console.info("[My Music] 下一首未匹配",{title:nt.title,artist:nt.artist,stages:search.steps});
     }
   }catch(error){console.warn("prematchNextNetease failed",error)}
-}function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
+}
+function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
   /* YouTube-specific next-track preloading is intentionally disabled:
      NetEase plugin playback resolves and streams its own media URLs. */
   plannedAhead=[];plannedNextIndex=-1;
