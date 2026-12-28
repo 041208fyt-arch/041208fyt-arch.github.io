@@ -3215,12 +3215,8 @@ function bindQueueDrag(body){
     const row=handle.closest(".q-row");if(!row)return;
     clearPending();
     const state={pointerId:event.pointerId,handle,row,startX:event.clientX,startY:event.clientY,timer:null};
-    pending=state;
-    state.timer=setTimeout(()=>{
-      if(pending!==state)return;
-      pending=null;drag=state;row.classList.add("dragging");
-      try{handle.setPointerCapture(event.pointerId)}catch(e){}
-    },170);
+    drag=state;row.classList.add("dragging");
+    try{handle.setPointerCapture(event.pointerId)}catch(e){}
   });
   body.addEventListener("pointermove",event=>{
     if(pending&&event.pointerId===pending.pointerId){
