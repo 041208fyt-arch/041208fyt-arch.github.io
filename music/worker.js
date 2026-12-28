@@ -849,11 +849,26 @@ async function handleNeteasePlaylist(origin, url) {
   const d = await r.json().catch(() => null);
   const pl = d && d.playlist;
   if (!pl) return errorResponse(origin, 404, "not_found", "歌单不存在或不公开");
-  const tracks = (pl.tracks || []).map(t => ({
+  let raw = pl.tracks || [];
+  const ids = (pl.trackIds || []).map(x => x.id).filter(Boolean);
+  if (ids.length > raw.length) {
+    raw = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = ids.slice(i, i + 100);
+      const sr = await fetch("https://music.163.com/api/song/detail?ids=" + encodeURIComponent(JSON.stringify(batch)), {
+        headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }
+      }).catch(() => null);
+      const sd = sr ? await sr.json().catch(() => null) : null;
+      const songs = (sd && sd.songs) || [];
+      const byId = {}; songs.forEach(x => { byId[x.id] = x; });
+      batch.forEach(x => { if (byId[x]) raw.push(byId[x]); });
+    }
+  }
+  const tracks = raw.map(t => ({
     title: t.name || "",
-    artist: (t.ar || []).map(a => a.name).join(", "),
-    durationMs: t.dt || 0,
-    cover: (t.al && t.al.picUrl) || ""
+    artist: (t.ar || t.artists || []).map(a => a.name).join(", "),
+    durationMs: t.dt || t.duration || 0,
+    cover: (t.al && t.al.picUrl) || (t.album && t.album.picUrl) || ""
   })).filter(t => t.title);
   return jsonResponse(origin, 200, { name: pl.name || "网易云歌单", cover: pl.coverImgUrl || "", tracks });
 }
