@@ -1251,13 +1251,18 @@ function normalizeMusicMatchText(value){
     .replace(/[^\p{L}\p{N}]+/gu,"");
 }
 function normalizeMusicMatchTitle(value){
-  return normalizeMusicMatchText(String(value||"")
-    .replace(/\s*\((?:feat(?:uring)?|ft|with)\.?[^)]*\)/ig,"")
+  let text=String(value||"");
+  // Strip every bracketed segment: (Explicit) [网易] 【Live】 (feat. X) etc.
+  // Bracket content is version/source metadata, never the song identity.
+  for(let i=0;i<4;i++){
+    const next=text.replace(/\s*[\[(（【][^\])）】]*[\])）】]\s*/g," ");
+    if(next===text)break;
+    text=next;
+  }
+  text=text
     .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s+.+$/ig,"")
-    .replace(/\s*\((?:official|audio|lyrics?)\)/ig,"")
-    .replace(/\s*[\[(（【](?:explicit|clean|remaster(?:ed)?|deluxe|bonus track)[\])）】]\s*/ig,"")
-    .replace(/\s*[-–—]\s*(?:explicit|clean|remaster(?:ed)?(?:\s+\d{4})?)\s*$/ig,"")
-    .replace(/\s*[\[(（【](?:网易|酷我|audius|b站|qq|咪咕)[\])）】]\s*$/ig,""));
+    .replace(/\s*[-–—]\s*[^\-–—]*(?:remaster|version|edit|mix|explicit|clean|deluxe|single|radio|acoustic|live|instrumental|karaoke|sped|slowed|nightcore|remix)[^\-–—]*$/ig,"");
+  return normalizeMusicMatchText(text);
 }
 function splitMusicMatchArtists(value){
   const source=Array.isArray(value)?value:[value];
