@@ -33,84 +33,6 @@ const RESOLVE_DEADLINE_MS = 12000;
 const SEARCH_DEADLINE_MS = 9000;
 const FORMATS_DEADLINE_MS = 8500;
 const PLAYLIST_DEADLINE_MS = 9000;
-const STREAM_CONNECT_TIMEOUT_MS = 12000;
-const STREAM_MAX_REDIRECTS = 3;
-
-function isAllowedStreamUrl(url) {
-  return !!url &&
-    url.protocol === "https:" &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    /(^|\.)googlevideo\.com$/i.test(url.hostname);
-}
-
-function normalizeSingleByteRange(value) {
-  if (!value) return "";
-  const range = String(value).trim();
-  if (!range || range.length > 128) return null;
-  const match = range.match(/^bytes=(\d*)-(\d*)$/i);
-  if (!match || (!match[1] && !match[2])) return null;
-  try {
-    if (match[1] && match[2] && BigInt(match[1]) > BigInt(match[2])) return null;
-  } catch {
-    return null;
-  }
-  return range;
-}
-
-async function fetchStreamUpstream(initialUrl, headers, clientSignal) {
-  let current = new URL(initialUrl);
-  for (let redirectCount = 0; redirectCount <= STREAM_MAX_REDIRECTS; redirectCount++) {
-    if (!isAllowedStreamUrl(current))
-      throw new Error("音频上游地址不是允许的 HTTPS googlevideo 地址");
-
-    const controller = new AbortController();
-    const abortFromClient = () => controller.abort();
-    if (clientSignal) {
-      if (clientSignal.aborted) controller.abort();
-      else clientSignal.addEventListener("abort", abortFromClient, { once: true });
-    }
-    const timer = setTimeout(() => controller.abort(), STREAM_CONNECT_TIMEOUT_MS);
-    let response;
-    try {
-      response = await fetch(current.toString(), {
-        headers,
-        redirect: "manual",
-        signal: controller.signal
-      });
-    } finally {
-      clearTimeout(timer);
-      if (clientSignal) clientSignal.removeEventListener("abort", abortFromClient);
-    }
-
-    if (response.url) {
-      let finalUrl;
-      try { finalUrl = new URL(response.url); }
-      catch { throw new Error("音频上游返回了无效地址"); }
-      if (!isAllowedStreamUrl(finalUrl))
-        throw new Error("音频上游跳转到了非 googlevideo 地址");
-    }
-
-    if (response.status < 300 || response.status >= 400) return response;
-    const location = response.headers.get("Location");
-    if (!location) throw new Error("音频上游重定向缺少 Location");
-    if (redirectCount === STREAM_MAX_REDIRECTS)
-      throw new Error("音频上游重定向次数过多");
-
-    let nextUrl;
-    try { nextUrl = new URL(location, current); }
-    catch { throw new Error("音频上游重定向地址无效"); }
-    if (!isAllowedStreamUrl(nextUrl))
-      throw new Error("音频上游重定向到了不允许的地址");
-    if (response.body) {
-      try { await response.body.cancel(); } catch {}
-    }
-    current = nextUrl;
-  }
-  throw new Error("音频上游重定向次数过多");
-}
-
 const RATE_LIMIT_PER_MIN = 90;
 const RESOLVE_CACHE_TTL_SECONDS = 120;
 const SEARCH_CACHE_TTL_SECONDS = 300;
@@ -844,26 +766,6 @@ async function handleNeteasePlaylist(origin, url) {
   return jsonResponse(origin, 200, { name: pl.name || "网易云歌单", cover: pl.coverImgUrl || "", tracks });
 }
 
-async function handleProxy(origin, url) {
-  const target = url.searchParams.get("u") || "";
-  let parsed;
-  try { parsed = new URL(target); } catch { return errorResponse(origin, 400, "bad_url", "代理地址无效"); }
-  if (parsed.protocol !== "https:" || parsed.username || parsed.password)
-    return errorResponse(origin, 400, "bad_url", "只允许 HTTPS 地址");
-  const host = parsed.hostname.toLowerCase();
-  if (host === "localhost" || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.endsWith(".local"))
-    return errorResponse(origin, 400, "bad_host", "不允许的地址");
-  const r = await fetch(parsed.toString(), {
-    headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
-               "Referer": "https://" + host + "/", "Accept": "application/json, text/plain, */*" },
-    redirect: "follow"
-  });
-  const body = await r.arrayBuffer();
-  const headers = corsHeaders(origin);
-  headers["Content-Type"] = r.headers.get("Content-Type") || "application/json";
-  return new Response(body, { status: r.status, headers });
-}
-
 export default {
   async fetch(request, env, ctx) { globalThis.__env = env;
     const url = new URL(request.url);
@@ -885,13 +787,10 @@ export default {
     if (request.headers.get("X-Music-Key") !== env.MUSIC_KEY && url.searchParams.get("k") !== env.MUSIC_KEY)
       return errorResponse(origin, 401, "unauthorized", "X-Music-Key 不正确");
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    if (url.pathname !== "/stream" && url.pathname !== "/proxy" && rateLimited(ip))
+    if (url.pathname !== "/stream" && rateLimited(ip))
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
-      if (url.pathname === "/proxy") {
-        return await handleProxy(origin, url);
-      }
       if (url.pathname === "/resolve") {
         return await withCache(ctx, origin, request, RESOLVE_CACHE_TTL_SECONDS, () => handleResolve(origin, url));
       }
@@ -903,24 +802,17 @@ export default {
       }
       if (url.pathname === "/stream") {
         const target = url.searchParams.get("u") || "";
-        let tu;
-        try { tu = new URL(target); }
-        catch { return errorResponse(origin, 400, "bad_url", "u 无效"); }
-        if (!isAllowedStreamUrl(tu))
-          return errorResponse(origin, 403, "host_forbidden", "只允许 HTTPS googlevideo 地址");
-
+        let tu; try { tu = new URL(target); } catch { return errorResponse(origin, 400, "bad_url", "u 无效"); }
+        if (!/(^|\.)googlevideo\.com$/.test(tu.hostname))
+          return errorResponse(origin, 403, "host_forbidden", "只代理 googlevideo");
         const headers = {};
-        const range = normalizeSingleByteRange(request.headers.get("Range"));
-        if (range === null)
-          return errorResponse(origin, 416, "bad_range", "只支持单段有效的 bytes Range");
+        const range = request.headers.get("Range");
         if (range) headers["Range"] = range;
-
-        const up = await fetchStreamUpstream(tu, headers, request.signal);
+        const up = await fetch(tu.toString(), { headers });
         const out = new Headers(corsHeaders(origin));
         for (const h of ["Content-Type","Content-Length","Content-Range","Accept-Ranges"])
           if (up.headers.get(h)) out.set(h, up.headers.get(h));
         out.set("Cache-Control", "private, max-age=300");
-        out.set("X-Content-Type-Options", "nosniff");
         return new Response(up.body, { status: up.status, headers: out });
       }
       if (url.pathname === "/netease-playlist") {

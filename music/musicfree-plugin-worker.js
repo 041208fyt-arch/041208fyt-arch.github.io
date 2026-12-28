@@ -100,7 +100,6 @@
     try {
       const response = await nativeFetch(url.href, options);
       if (response.url) await assertAllowed(response.url, signal);
-
       return response;
     } finally { if (detachSignals) detachSignals(); }
   }
