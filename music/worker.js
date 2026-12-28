@@ -142,7 +142,9 @@ function isAllowedOrigin(origin) {
 function corsHeaders(origin) {
   const h = {
     "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Range",
+    // Keep the retired header name during rollout so the previous Pages build
+    // can still pass CORS preflight. Its value is ignored and is not authentication.
+    "Access-Control-Allow-Headers": "Content-Type, Range, X-Music-Key",
     "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
