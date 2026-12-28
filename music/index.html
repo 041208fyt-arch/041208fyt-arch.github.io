@@ -1874,7 +1874,8 @@ function unlockAudio(){
   }
 }
 document.addEventListener("pointerdown",unlockAudio,{passive:true});
-let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
+let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[],shuffleOrder=[];
+function buildShuffleOrder(){shuffleOrder=queue.map((_,i)=>i).filter(i=>i!==qIndex);for(let i=shuffleOrder.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[shuffleOrder[i],shuffleOrder[j]]=[shuffleOrder[j],shuffleOrder[i]]}}
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
 let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1,preloadController=null;
 let aheadCache=new Map(),aheadPending=new Map(),plannedAhead=[],aheadSeq=0,preloadDiagnostics=new Map();
@@ -2282,12 +2283,10 @@ function updatePreloadIndicator(){
   for(let n=0;n<count;n++){
     let next=-1;
     if(S.shuffle){
-      const rest=queue.map((_,i)=>i).filter(i=>!simPlayed.has(i));
-      if(rest.length)next=rest[Math.floor(Math.random()*rest.length)];
-      else if(S.repeat==="all"&&queue.length>1){
-        const r2=queue.map((_,i)=>i).filter(i=>i!==cur);
-        next=r2[Math.floor(Math.random()*r2.length)];
-      }
+      if(!shuffleOrder.length)buildShuffleOrder();
+      const rest=shuffleOrder.filter(i=>!simPlayed.has(i));
+      if(rest.length)next=rest[0];
+      else if(S.repeat==="all"&&queue.length>1)next=shuffleOrder.find(i=>i!==cur)??-1;
     }else{
       if(cur+1<queue.length)next=cur+1;
       else if(S.repeat==="all"&&queue.length>1)next=0;
@@ -2619,9 +2618,13 @@ async function prematchNextNetease(){
     if(localStorage.getItem("mm-src-pri2")==="yt")return;
     const _ni=planAheadIndices(1)[0];const nt=_ni!=null?queue[_ni]:(queue[qIndex+1]||null);
     if(!nt)return;
-    const key=trackKey(nt),rec=getNetEasePlugin();if(!rec)return;
+    const key=trackKey(nt),rec=getNetEasePlugin()||{platform:"worker-only"};
     const cached=S.match[key]&&S.match[key].pluginChoice;
-    if(cached&&cached.pluginPlatform===rec.platform&&scoreMusicFreeCandidate(nt,cached).accepted)return;
+    if(cached&&scoreMusicFreeCandidate(nt,cached).accepted){
+      try{const fmt=await resolveMusicFreeMedia(cached);if(mySeq!==prematchSeq)return;
+      preResolvedNext={key,fmt,choice:cached,at:Date.now()};
+      if(nextAudioEl&&fmt&&fmt.url){nextAudioEl.preload="auto";nextAudioEl.src=fmt.url;nextAudioEl.load()}}catch(e){}
+      return}
     if(cached){delete S.match[key].pluginChoice;save()}
     const search=await searchNetEaseCandidates(nt,rec,{limit:20,pluginTimeoutMs:7000,pluginTitleTimeoutMs:5000});
     if(mySeq!==prematchSeq)return;
@@ -2645,7 +2648,7 @@ async function prematchNextNetease(){
     }
   }catch(error){console.warn("prematchNextNetease failed",error)}
 }
-function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
+function preloadNextTrack(){setTimeout(prematchNextNetease,800);
   /* YouTube-specific next-track preloading is intentionally disabled:
      NetEase plugin playback resolves and streams its own media URLs. */
   plannedAhead=[];plannedNextIndex=-1;
@@ -2792,7 +2795,7 @@ async function playAt(index,{fromHistory=false}={}){
 }
 function startQueue(tracks,startIndex,from){
   invalidatePreload();
-  queue=tracks.slice();queueFrom=from||"";playedSet=new Set();history=[];
+  queue=tracks.slice();queueFrom=from||"";playedSet=new Set();history=[];shuffleOrder=[];if(S.shuffle){qIndex=startIndex;buildShuffleOrder()}
   playAt(startIndex);
   $("#mini").classList.add("on");
 }
@@ -2803,12 +2806,12 @@ function nextIndex(){
   if(plannedNextIndex>=0&&plannedNextIndex<queue.length&&plannedNextIndex!==qIndex&&
      S.repeat!=="one")return plannedNextIndex;
   if(S.shuffle){
-    const rest=queue.map((_,i)=>i).filter(i=>!playedSet.has(i));
-    if(!rest.length){if(S.repeat==="all"){playedSet=new Set([qIndex]);
-      const r2=queue.map((_,i)=>i).filter(i=>i!==qIndex);
-      return r2.length?r2[Math.floor(Math.random()*r2.length)]:qIndex}
-      return -1}
-    return rest[Math.floor(Math.random()*rest.length)];
+    if(!shuffleOrder.length)buildShuffleOrder();
+    const pos=shuffleOrder.indexOf(qIndex);
+    const rest=shuffleOrder.filter(i=>!playedSet.has(i));
+    if(rest.length)return rest[0];
+    if(S.repeat==="all"&&queue.length>1){playedSet=new Set([qIndex]);buildShuffleOrder();return shuffleOrder[0]}
+    return -1;
   }
   if(qIndex+1<queue.length)return qIndex+1;
   return S.repeat==="all"?0:-1;
@@ -3866,7 +3869,8 @@ function renderQueue(){
   const body=$("#queue-body");
   bindQueueDrag(body);
   if(!queue.length){body.innerHTML='<p class="sub">队列是空的</p>';return}
-  body.innerHTML=queue.map((t,i)=>`${i===qIndex?'<div class="q-sec">Now playing</div>':i===qIndex+1?'<div class="q-sec">Next up</div>':""}
+  const order=S.shuffle&&shuffleOrder.length?[qIndex,...shuffleOrder.filter(x=>x!==qIndex)]:queue.map((_,i)=>i);
+  body.innerHTML=order.map(i=>{const t=queue[i];return ``${i===qIndex?'<div class="q-sec">Now playing</div>':i===qIndex+1?'<div class="q-sec">Next up</div>':""}
     <div class="q-row ${i===qIndex?"cur":""}" data-queue-index="${i}">
       ${coverImg(t)}
       <div class="meta" data-qplay="${i}"><div class="tt">${esc(t.title)}</div>
@@ -3874,7 +3878,7 @@ function renderQueue(){
       <button class="q-drag-handle" type="button" data-qdrag="${i}" aria-label="按住拖动调整播放顺序">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"/></svg>
       </button>
-    </div>`).join("");
+    </div>`}).join("");
   observeArt(body,queue);
   body.querySelectorAll("[data-qplay]").forEach(el=>el.onclick=()=>playAt(+el.dataset.qplay));
 }
@@ -4094,7 +4098,7 @@ function init(){
   $("#np-play").onclick=togglePlay;
   $("#ctl-next").onclick=()=>nextTrack();
   $("#ctl-prev").onclick=prevTrack;
-  $("#ctl-shuffle").onclick=()=>{S.shuffle=!S.shuffle;save();syncModeButtons();invalidatePreload();if(playerState===1)preloadNextTrack();
+  $("#ctl-shuffle").onclick=()=>{S.shuffle=!S.shuffle;save();syncModeButtons();invalidatePreload();shuffleOrder=[];if(S.shuffle)buildShuffleOrder();renderQueue();if(playerState===1)preloadNextTrack();
     toast(S.shuffle?"随机播放开（每首播一次不重复）":"随机播放关")};
   $("#ctl-repeat").onclick=()=>{
     S.repeat=S.repeat==="off"?"all":S.repeat==="all"?"one":"off";save();syncModeButtons();invalidatePreload();if(playerState===1)preloadNextTrack();
