@@ -3870,7 +3870,7 @@ function renderQueue(){
   bindQueueDrag(body);
   if(!queue.length){body.innerHTML='<p class="sub">队列是空的</p>';return}
   const order=S.shuffle&&shuffleOrder.length?[qIndex,...shuffleOrder.filter(x=>x!==qIndex)]:queue.map((_,i)=>i);
-  body.innerHTML=order.map(i=>{const t=queue[i];return ``${i===qIndex?'<div class="q-sec">Now playing</div>':i===qIndex+1?'<div class="q-sec">Next up</div>':""}
+  body.innerHTML=order.map(i=>{const t=queue[i];return `${i===qIndex?'<div class="q-sec">Now playing</div>':i===qIndex+1?'<div class="q-sec">Next up</div>':""}
     <div class="q-row ${i===qIndex?"cur":""}" data-queue-index="${i}">
       ${coverImg(t)}
       <div class="meta" data-qplay="${i}"><div class="tt">${esc(t.title)}</div>
