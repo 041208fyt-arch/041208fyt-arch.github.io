@@ -2636,9 +2636,33 @@ function preloadResolvedAudio(record){
     nextAudioEl.preload="auto";
     const wanted=String(fmt.url);
     if(nextAudioEl.currentSrc!==wanted&&nextAudioEl.src!==wanted){
+      nextAudioEl.pause();
       nextAudioEl.src=wanted;
       nextAudioEl.load();
     }
+    const nextIndex=plannedAhead.length?plannedAhead[0]:plannedNextIndex;
+    let rec=aheadCache.get(record.key);
+    if(!rec||!rec.fmt||rec.fmt.url!==fmt.url){
+      if(rec&&rec.bufferWatchCleanup)rec.bufferWatchCleanup();
+      rec={
+        key:record.key,index:nextIndex,fmt,diag:record.diag||{events:{}},
+        ready:false,buffered:false,bufferedSeconds:0,readyState:0,networkState:0,
+        prebufferLimited:false,limitedReason:"",primePromise:null,primeCancel:null,
+        primeAttempts:0,primeError:"",primeReason:"pending",bufferWatchCleanup:null,
+        blobTimer:null,blobController:null,blobUrl:"",blobBytes:0,blobMs:null,
+        blobStatus:"not-started",blobError:"",expiresAt:record.at+120000
+      };
+      aheadCache.set(record.key,rec);
+    }else{
+      rec.index=nextIndex;
+    }
+    if(nextIndex>=0&&plannedAhead[0]===nextIndex){
+      preloadState=rec;preloadPendingKey="";
+      watchNextBuffer(rec,nextAudioEl);
+      updateAheadBuffer(rec,nextAudioEl);
+      if(!rec.buffered)primeNextAudio(rec,nextAudioEl,aheadSeq);
+    }
+    updatePreloadIndicator();
     return true;
   }catch(error){
     console.warn("[My Music] 下一首音频预加载失败",error);
