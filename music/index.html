@@ -2555,7 +2555,7 @@ async function playAt(index,{fromHistory=false}={}){
         [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
       if(seq!==matchSeq||controller.signal.aborted)return;
       const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-      rankedChoices=rankMusicFreeCandidates(currentTrack,items.slice(0,20),rec)
+      rankedChoices=rankMusicFreeCandidates(currentTrack,items.slice(0,60),rec)
         .filter(entry=>entry.match.accepted).map(entry=>entry.item);
       if(!rankedChoices.length){
         // Retry with title-only query: artist name may push the right version out of top results.
@@ -2563,7 +2563,7 @@ async function playAt(index,{fromHistory=false}={}){
           [(currentTrack.title||"").trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
         if(seq!==matchSeq||controller.signal.aborted)return;
         const items2=Array.isArray(result2)?result2:(Array.isArray(result2?.data)?result2.data:[]);
-        rankedChoices=rankMusicFreeCandidates(currentTrack,items2.slice(0,30),rec)
+        rankedChoices=rankMusicFreeCandidates(currentTrack,items2.slice(0,60),rec)
           .filter(entry=>entry.match.accepted).map(entry=>entry.item);
       }
       choice=rankedChoices[0]||null;
@@ -2594,7 +2594,13 @@ async function playAt(index,{fromHistory=false}={}){
     if(seq!==matchSeq||controller.signal.aborted)return;
     try{
       setTrackLoading(true,"网易云不可用，正在切换 YouTube 备用音源…");
-      const backup=await workerResolve(currentTrack,controller.signal);
+      let backup;
+      try{backup=await workerResolve(currentTrack,controller.signal)}
+      catch(workerError){
+        const vids=await YouTubeSource.search((currentTrack.title||"")+" "+(currentTrack.artist||"")+" official audio",null,{signal:controller.signal});
+        if(!vids||!vids.length)throw workerError;
+        backup={videoId:vids[0].videoId};
+      }
       if(seq!==matchSeq||controller.signal.aborted)return;
       currentProviderId="youtube";currentVideoId=backup.videoId;
       playVideoId(backup.videoId);
@@ -2662,7 +2668,7 @@ async function changeVersion(){
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
       [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:15000});
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const ranked=rankMusicFreeCandidates(currentTrack,items.slice(0,20),rec);
+    const ranked=rankMusicFreeCandidates(currentTrack,items.slice(0,60),rec);
     const mapped=ranked.filter(entry=>entry.match.accepted).map(entry=>entry.item);
     if(!mapped.length){toast("没有找到歌名和主歌手都足够一致的版本",4200);return}
     const current=(S.match[key]||{}).pluginChoice;
