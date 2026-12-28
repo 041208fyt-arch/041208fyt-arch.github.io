@@ -4,6 +4,9 @@
   let allowedHosts = [];
   const activeCalls = new Map();
   let activeInvocationId = null;
+  // Plugin methods share one worker-global fetch wrapper; serialize calls so the
+  // invocation id stays bound through every await in the active async method.
+  let invocationQueue = Promise.resolve();
   const nativeFetch = self.fetch.bind(self);
   const sendToHost = self.postMessage.bind(self);
   Object.defineProperty(self, "postMessage", {
@@ -367,21 +370,37 @@
       const id = message.id;
       const controller = new AbortController();
       activeCalls.set(id, controller);
-      try {
-        if (!pluginDefinition) throw new Error("插件运行环境尚未初始化");
-        const fn = pluginDefinition[message.method];
-        if (typeof fn !== "function") throw new Error("插件不支持 " + message.method);
-        const previousInvocation = activeInvocationId;
-        let pendingResult;
-        activeInvocationId = id;
-        try { pendingResult = fn.apply(pluginDefinition, Array.isArray(message.args) ? message.args : []); }
-        finally { activeInvocationId = previousInvocation; }
-        const result = await pendingResult;
-        if (!controller.signal.aborted) sendToHost({ type: "result", id: id, value: result });
-      } catch (error) {
-        if (!controller.signal.aborted)
-          sendToHost({ type: "call-error", id: id, error: String(error && error.message || error) });
-      } finally { activeCalls.delete(id); }
+
+      const executeCall = async function () {
+        try {
+          // A call may have been cancelled while waiting behind another plugin call.
+          if (controller.signal.aborted) return;
+          if (!pluginDefinition) throw new Error("插件运行环境尚未初始化");
+          const fn = pluginDefinition[message.method];
+          if (typeof fn !== "function") throw new Error("插件不支持 " + message.method);
+
+          const previousInvocation = activeInvocationId;
+          let result;
+          activeInvocationId = id;
+          try {
+            // Keep the invocation id active until the async plugin method settles.
+            result = await fn.apply(pluginDefinition, Array.isArray(message.args) ? message.args : []);
+          } finally {
+            activeInvocationId = previousInvocation;
+          }
+
+          if (!controller.signal.aborted) sendToHost({ type: "result", id: id, value: result });
+        } catch (error) {
+          if (!controller.signal.aborted)
+            sendToHost({ type: "call-error", id: id, error: String(error && error.message || error) });
+        } finally {
+          activeCalls.delete(id);
+        }
+      };
+
+      // This worker has one global fetch wrapper/context slot. Running plugin
+      // methods concurrently would cross-wire invocation IDs and abort signals.
+      invocationQueue = invocationQueue.then(executeCall, executeCall);
     }
   });
 })();
