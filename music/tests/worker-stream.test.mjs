@@ -4,6 +4,7 @@ import {
   isAllowedStreamUrl,
   normalizeSingleByteRange,
   fetchStreamUpstream,
+  getRateLimitKey,
   rateLimited,
   isRequestRateLimited
 } from "../worker.js";
