@@ -1304,6 +1304,7 @@ function mapMusicFreeItem(item,record){
     sourceLabel:"插件 · "+(record.name||record.platform),
     title,artist:artist||"未知歌手",
     album:musicFreeValueText(item.album||item.albumName||item.album_name||item.albumTitle||""),
+    version:musicFreeValueText(item.version||item.edition||item.recordingType||""),
     durationMs,cover:artwork
   };
 }
@@ -1441,6 +1442,7 @@ function scoreMusicFreeCandidate(wanted,candidate){
   else if(primaryArtistSimilarity>=.93)score+=50;
   else if(primaryArtistMatch)score+=42;
   if(artistOverlap>0)score+=9;
+  if(wantedArtists.length&&!primaryArtistMatch)score-=90;
   if(durationDiff!==null){
     if(durationDiff<=3)score+=14;
     else if(durationDiff<=8)score+=9;
