@@ -2587,6 +2587,7 @@ async function playAt(index,{fromHistory=false}={}){
         [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
       if(seq!==matchSeq||controller.signal.aborted)return;
       const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
+      window.__lastCandidates=items.slice(0,60).map(it=>mapMusicFreeItem(it,rec)).filter(Boolean);
       rankedChoices=rankMusicFreeCandidates(currentTrack,items.slice(0,60),rec)
         .filter(entry=>entry.match.accepted).map(entry=>entry.item);
       if(!rankedChoices.length){
@@ -2600,7 +2601,10 @@ async function playAt(index,{fromHistory=false}={}){
       }
       choice=rankedChoices[0]||null;
     }
-    if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
+    if(!choice){
+      const diag=(window.__lastCandidates||[]).slice(0,3).map(c=>c.title+"/"+c.artist).join("；");
+      throw new Error("没有一致版本。候选："+(diag||"无"));
+    }
     let fmt=null;
     if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&Date.now()-preResolvedNext.at<600000){
       fmt=preResolvedNext.fmt;preResolvedNext=null;
