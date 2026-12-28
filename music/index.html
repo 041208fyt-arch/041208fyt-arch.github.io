@@ -3868,6 +3868,7 @@ function init(){
     netease:"https://raw.githubusercontent.com/xiajiajun516/MusicFreePlugins/master/musicfree-aggregate-plugin.js",
     yinyuetai:"https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/yinyuetai/index.js"
   };
+  if(!getNetEasePlugin()){setTimeout(()=>{if(!getNetEasePlugin()){$("#mf-plugin-url").value=mfPresets.netease;$("#mf-plugin-add").click()}},800)}
   $("#mf-preset-netease").onclick=()=>{$("#mf-plugin-url").value=mfPresets.netease;$("#mf-plugin-add").click()};
   $("#mf-preset-maoerfm").onclick=()=>{$("#mf-plugin-url").value=mfPresets.maoerfm;$("#mf-plugin-add").click()};
   $("#mf-preset-yinyuetai").onclick=()=>{$("#mf-plugin-url").value=mfPresets.yinyuetai;$("#mf-plugin-add").click()};
