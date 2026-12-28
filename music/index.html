@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=yes">
 <title>My Music</title>
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -283,7 +283,7 @@ body.paused .bars i{animation-play-state:paused}
   #panel-lyrics,.lyrics-back,#panel-lyrics .lyric-line{transition:none}
   #panel-lyrics .lyrics-scroll{scroll-behavior:auto}
 }
-.q-row{display:flex;align-items:center;gap:10px;padding:8px 0}
+.q-row{height:58px;min-height:58px;display:flex;align-items:center;gap:10px;padding:8px 0}
 .q-row img{width:42px;height:42px;border-radius:4px;object-fit:cover;background:var(--card)}
 .q-row .meta{flex:1;min-width:0}
 .q-row .tt{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -472,6 +472,16 @@ img{transition:opacity .25s}
 #mini{backdrop-filter:blur(26px) saturate(1.6);-webkit-backdrop-filter:blur(26px) saturate(1.6)}
 .fav-mark{color:var(--green);font-size:14px;flex:none}
 .pl-head{position:relative}
+
+:where(button,a,input,textarea,select,[tabindex]):focus-visible{outline:2px solid var(--green);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    scroll-behavior:auto!important;
+    animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+  }
+}
 </style>
 </head>
 <body class="paused">
@@ -743,7 +753,6 @@ const Net={
    client fallback start, rather than waiting repeatedly on the same host. */
 const WORKER_BASE="https://my-music-resolver.theo-music-66fef5.workers.dev";
 function streamUrl(u){return u}
-const WORKER_KEY="NOzC8J4ak70c4jly2Dh1B9iAP3cMlO0d";
 let workerFailures=0,workerCircuitUntil=0;
 function noteWorkerFailure(error,timedOut){
   const status=Number(error&&error.status)||0;
@@ -764,7 +773,7 @@ async function workerGet(path,{signal=null,timeoutMs=4200}={}){
   const id=setTimeout(()=>{timedOut=true;c.abort()},timeoutMs),abort=()=>c.abort();
   if(signal){if(signal.aborted)c.abort();else signal.addEventListener("abort",abort,{once:true})}
   try{
-    const res=await fetch(WORKER_BASE+path,{headers:{"X-Music-Key":WORKER_KEY},signal:c.signal,cache:"no-store"});
+    const res=await fetch(WORKER_BASE+path,{signal:c.signal,cache:"no-store"});
     if(!res.ok){const error=new Error("worker "+res.status);error.status=res.status;throw error}
     let data;
     try{data=await res.json()}catch(error){error.transient=true;throw error}
@@ -1487,7 +1496,8 @@ function parseLyricsfileYaml(source){
   return lines.length?lines:null;
 }
 const LyricsSource={
-  async get(track){
+  async get(track,{signal=null}={}){
+    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     const artist=(track.artist||"").split(",")[0].trim();
     const title=(track.title||"").replace(/\s*[-–]\s*(remaster.*|.*version)$/i,"").replace(/\s*\((feat|with|ft)\.?[^)]*\)/i,"").trim();
     const dur=track.durationMs?Math.round(track.durationMs/1000):"";
@@ -1501,18 +1511,21 @@ const LyricsSource={
     // Bound every LRCLIB request so one stalled connection cannot block lyric loading.
     // Failures return null, allowing the existing exact-get -> search fallback to continue.
     const requestJson=async url=>{
-      const controller=typeof AbortController==="function"?new AbortController():null;
-      const timeout=controller?setTimeout(()=>controller.abort(),8000):null;
+      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),8000);
+      const abort=()=>controller.abort();
+      if(signal)signal.addEventListener("abort",abort,{once:true});
       try{
-        const options={headers:{"Accept":"application/json"}};
-        if(controller)options.signal=controller.signal;
-        const response=await fetch(url,options);
+        const response=await fetch(url,{headers:{"Accept":"application/json"},signal:controller.signal});
         return response.ok?await response.json():null;
       }catch(error){
+        if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
         console.warn("[My Music] LRCLIB request failed:",error&&error.name||error);
         return null;
       }finally{
-        if(timeout!==null)clearTimeout(timeout);
+        clearTimeout(timeout);
+        if(signal)signal.removeEventListener("abort",abort);
       }
     };
     const getUrl=withDur=>
@@ -1758,6 +1771,8 @@ document.addEventListener("pointerdown",unlockAudio,{passive:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
 let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1,preloadController=null;
+let versionSearchSeq=0,versionSearchController=null;
+let lyricsLoadSeq=0,lyricsLoadController=null;
 let aheadCache=new Map(),aheadPending=new Map(),plannedAhead=[],aheadSeq=0,preloadDiagnostics=new Map();
 let currentSwitchDiag=null,lastSwitchDiagText="";
 
@@ -2400,7 +2415,7 @@ async function resolveAhead(index,seq){
           let timedOut=false;
           const timeout=setTimeout(()=>{timedOut=true;aborter.abort()},30000);
           try{
-            const r=await fetch(WORKER_BASE+"/stream?u="+encodeURIComponent(fmt.url)+"&k="+WORKER_KEY,{
+            const r=await fetch(WORKER_BASE+"/stream?u="+encodeURIComponent(fmt.url),{
               method:"GET",cache:"no-store",signal:aborter.signal
             });
             if(!r.ok){
@@ -2512,6 +2527,7 @@ function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
+  if(versionSearchController){versionSearchSeq++;versionSearchController.abort();versionSearchController=null;busy(null);}
   if(activeMatchController)activeMatchController.abort();
   const controller=new AbortController();
   activeMatchController=controller;
@@ -2564,12 +2580,12 @@ async function playAt(index,{fromHistory=false}={}){
     if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&Date.now()-preResolvedNext.at<600000){
       fmt=preResolvedNext.fmt;preResolvedNext=null;
     }else{
-      // First candidate may be copyright-blocked/VIP-only: try next ranked ones.
+      // First candidate can be unavailable; try the next accepted ranked sources.
       const attempts=[choice,...rankedChoices.filter(item=>item!==choice)].slice(0,4);
       let lastError=null;
       for(const attempt of attempts){
         try{fmt=await resolveMusicFreeMedia(attempt,controller.signal);choice=attempt;break}
-        catch(e){lastError=e;if(seq!==matchSeq||controller.signal.aborted)return}
+        catch(error){lastError=error;if(seq!==matchSeq||controller.signal.aborted)return}
       }
       if(!fmt)throw lastError||new Error("网易云播放链接解析失败");
     }
@@ -2644,37 +2660,53 @@ function togglePlay(){
   if(playerState===1)pauseCurrent();else resumeCurrent();
 }
 async function changeVersion(){
-  if(!currentTrack)return;
+  const requestedTrack=currentTrack;
+  if(!requestedTrack)return;
   const rec=getNetEasePlugin();
   if(!rec){toast("网易云插件未启用");return}
-  const key=trackKey(currentTrack);
+  const key=trackKey(requestedTrack);
+  const seq=++versionSearchSeq;
+  if(versionSearchController)versionSearchController.abort();
+  const controller=new AbortController();
+  versionSearchController=controller;
+  const isCurrent=()=>seq===versionSearchSeq&&currentTrack===requestedTrack&&!controller.signal.aborted;
   busy("搜索网易云版本…");
   try{
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:15000});
+      [(requestedTrack.title||"")+" "+(requestedTrack.artist||""),1,"music"],
+      {signal:controller.signal,timeoutMs:15000});
+    if(!isCurrent())return;
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const ranked=rankMusicFreeCandidates(currentTrack,items.slice(0,20),rec);
+    const ranked=rankMusicFreeCandidates(requestedTrack,items.slice(0,20),rec);
+    // Keep existing candidate scoring, acceptance and order unchanged.
     const mapped=ranked.filter(entry=>entry.match.accepted).map(entry=>entry.item);
     if(!mapped.length){toast("没有找到歌名和主歌手都足够一致的版本",4200);return}
     const current=(S.match[key]||{}).pluginChoice;
-    openSheet("选择网易云版本",currentTrack.title+" · "+(currentTrack.artist||""),
+    openSheet("选择网易云版本",requestedTrack.title+" · "+(requestedTrack.artist||""),
       mapped.map(item=>({
         label:(current&&String(current.id)===String(item.id)?"● ":"○ ")+
           item.artist+" — "+String(item.title||"").slice(0,45),
         fn:async()=>{
+          if(!isCurrent())return;
           busy("网易云版本加载中…");
           try{
-            const fmt=await resolveMusicFreeMedia(item);
+            const fmt=await resolveMusicFreeMedia(item,controller.signal);
+            if(!isCurrent())return;
             S.match[key]=S.match[key]||{candidates:[],idx:0};
             S.match[key].pluginChoice=item;save();
             currentProviderId=item.providerId;currentVideoId=item.uri||item.id;
             startAudio(fmt,currentVideoId,0);toast("已切换网易云版本");
-          }catch(error){toast("网易云版本播放失败："+(error.message||""))}
-          finally{busy(null)}
+            if(versionSearchController===controller)versionSearchController=null;
+          }catch(error){
+            if(isCurrent()&&error?.name!=="AbortError")
+              toast("网易云版本播放失败："+(error.message||""));
+          }finally{if(seq===versionSearchSeq)busy(null)}
         }
       })));
-  }catch(error){toast("网易云版本搜索失败："+(error.message||""))}
-  finally{busy(null)}
+  }catch(error){
+    if(isCurrent()&&error?.name!=="AbortError")
+      toast("网易云版本搜索失败："+(error.message||""));
+  }finally{if(seq===versionSearchSeq)busy(null)}
 }
 /* Album art priority: iTunes -> Deezer -> Spotify cover -> YT thumb.
    Search results carry a YouTube thumbnail; never prefer it. */
@@ -2794,6 +2826,37 @@ function updateMediaSession(){
 /* lyrics */
 let lyricsManualUntil=0,lyricsThemeSeq=0;
 const lyricsThemeCache=new Map();
+function adjustLyricsColorForContrast(color){
+  const linear=c=>{
+    c/=255;
+    return c<=.04045?c/12.92:Math.pow((c+.055)/1.055,2.4);
+  };
+  const getLuminance=value=>
+    .2126*linear(value.r)+.7152*linear(value.g)+.0722*linear(value.b);
+  const targetLuminance=.12;
+  let factor=1;
+  if(getLuminance(color)>targetLuminance){
+    let low=0,high=1;
+    for(let i=0;i<16;i++){
+      const mid=(low+high)/2;
+      const candidate={r:color.r*mid,g:color.g*mid,b:color.b*mid};
+      if(getLuminance(candidate)<=targetLuminance)low=mid;
+      else high=mid;
+    }
+    factor=low;
+  }
+  const adjusted={
+    r:Math.round(color.r*factor),
+    g:Math.round(color.g*factor),
+    b:Math.round(color.b*factor)
+  };
+  const luminance=getLuminance(adjusted);
+  return{
+    ...adjusted,
+    luminance,
+    whiteContrast:1.05/(luminance+.05)
+  };
+}
 function applyLyricsTheme(color){
   const panel=$("#panel-lyrics");if(!panel)return;
   if(!color){
@@ -2803,9 +2866,10 @@ function applyLyricsTheme(color){
     panel.style.setProperty("--lyrics-active-ink","#ffffff");
     return;
   }
-  const r=color.r,g=color.g,b=color.b;
-  const linear=c=>{c/=255;return c<=.04045?c/12.92:Math.pow((c+.055)/1.055,2.4)};
-  const luminance=.2126*linear(r)+.7152*linear(g)+.0722*linear(b);
+  // Keep the artwork hue, but constrain its luminance so active white lyrics
+  // remain readable even when the source cover is bright or pastel.
+  const readable=adjustLyricsColorForContrast(color);
+  const r=readable.r,g=readable.g,b=readable.b;
   panel.style.setProperty("--lyrics-bg","rgb("+r+","+g+","+b+")");
   panel.style.setProperty("--lyrics-bg-deep","rgb("+Math.round(r*.58)+","+Math.round(g*.58)+","+Math.round(b*.58)+")");
   panel.style.setProperty("--lyrics-glow","rgba("+r+","+g+","+b+",.26)");
@@ -2879,21 +2943,26 @@ function updateLyricsTheme(track,cover){
   image.src=cover;
 }
 async function loadLyrics(track){
+  const seq=++lyricsLoadSeq;
+  if(lyricsLoadController)lyricsLoadController.abort();
+  const controller=new AbortController();lyricsLoadController=controller;
   const key=trackKey(track);lyricsForKey=key;lyricsData=null;lyricIdx=-1;
   $("#lyrics-track-title").textContent=track.title||"—";
   $("#lyrics-track-artist").textContent=track.artist||"—";
   $("#lyrics-body").innerHTML='<div class="lyrics-loading-state" role="status" aria-live="polite"><div class="lyrics-note-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M12 23V7l15-3v16"/><circle cx="8" cy="24" r="4"/><circle cx="23" cy="21" r="4"/></svg></div><div>正在寻找歌词</div><div class="lyrics-loading-caption">正在匹配这首歌的同步歌词</div></div>';
   let d;
   try{
-    d=await LyricsSource.get(track);
+    d=await LyricsSource.get(track,{signal:controller.signal});
   }catch(error){
-    if(lyricsForKey===key){
+    if(seq===lyricsLoadSeq&&!controller.signal.aborted&&lyricsForKey===key){
       console.warn("[My Music] 歌词请求失败：",error);
       $("#lyrics-body").innerHTML='<div class="lyrics-state">暂时无法获取歌词<small>请检查网络或稍后重试。</small></div>';
     }
     return;
+  }finally{
+    if(lyricsLoadController===controller)lyricsLoadController=null;
   }
-  if(lyricsForKey!==key)return;
+  if(seq!==lyricsLoadSeq||controller.signal.aborted||lyricsForKey!==key)return;
   try{
     if(!d||!["synced","word-synced","plain"].includes(d.type))throw new Error("歌词数据格式不受支持");
     lyricsData=d;
@@ -3491,18 +3560,42 @@ function bindQueueDrag(body){
   if(body.dataset.dragBound==="1")return;
   body.dataset.dragBound="1";
   let pendingTouch=null,activeDrag=null;
+  body.addEventListener("click",event=>{
+    const target=event.target&&event.target.closest?event.target.closest("[data-qplay]"):null;
+    if(target)playAt(Number(target.dataset.qplay));
+  });
+  body.addEventListener("keydown",event=>{
+    if(event.key!=="ArrowUp"&&event.key!=="ArrowDown")return;
+    const handle=event.target&&event.target.closest?event.target.closest("[data-qdrag]"):null;
+    if(!handle)return;
+    const from=Number(handle.dataset.qdrag),to=from+(event.key==="ArrowUp"?-1:1);
+    if(!Number.isInteger(from)||from<0||from>=queue.length||to<0||to>=queue.length)return;
+    event.preventDefault();
+    const order=Array.from({length:queue.length},(_,i)=>i);
+    const moved=order.splice(from,1)[0];order.splice(to,0,moved);
+    applyQueueDOMOrder(order);
+    requestAnimationFrame(()=>{
+      const next=body.querySelector('[data-qdrag="'+to+'"]');
+      if(next)next.focus({preventScroll:true});
+    });
+    toast("已移动到队列第 "+(to+1)+" 首");
+  });
 
   const clearPendingTouch=()=>{
     if(pendingTouch&&pendingTouch.timer)clearTimeout(pendingTouch.timer);
     pendingTouch=null;
   };
   const animateRowsAround=mutate=>{
-    const rows=[...body.querySelectorAll(".q-row")].filter(row=>!row.classList.contains("queue-source-placeholder"));
+    const allRows=body.querySelectorAll(".q-row");
+    const first=Math.max(0,Math.floor(body.scrollTop/58)-1);
+    const last=Math.min(allRows.length,Math.ceil((body.scrollTop+body.clientHeight)/58)+1);
+    const rows=Array.from(allRows).slice(first,last)
+      .filter(row=>!row.classList.contains("queue-source-placeholder"));
     const before=new Map(rows.map(row=>[row,row.getBoundingClientRect().top]));
     mutate();
     rows.forEach(row=>{
-      const first=before.get(row);if(!Number.isFinite(first)||!row.isConnected)return;
-      const delta=first-row.getBoundingClientRect().top;
+      const firstTop=before.get(row);if(!Number.isFinite(firstTop)||!row.isConnected)return;
+      const delta=firstTop-row.getBoundingClientRect().top;
       if(Math.abs(delta)<1||typeof row.animate!=="function")return;
       try{
         row.getAnimations().forEach(animation=>animation.cancel());
@@ -3564,10 +3657,21 @@ function bindQueueDrag(body){
   const reorderAtY=clientY=>{
     if(!activeDrag)return;
     const moving=activeDrag.row;
-    const rows=[...body.querySelectorAll(".q-row")].filter(row=>row!==moving);
-    const before=rows.find(row=>clientY<row.getBoundingClientRect().top+row.getBoundingClientRect().height/2);
+    const rows=body.querySelectorAll(".q-row");
+    const movingIndex=Array.prototype.indexOf.call(rows,moving);
+    if(movingIndex<0)return;
+    const bounds=body.getBoundingClientRect();
+    const contentY=Math.max(0,clientY-bounds.top+body.scrollTop);
+    const slot=Math.max(0,Math.min(rows.length,Math.floor(contentY/58)));
+    const insertionSlot=slot+((contentY%58)>=29?1:0);
+    // Hovering over the placeholder itself should not make the item jump.
+    if(insertionSlot===movingIndex||insertionSlot===movingIndex+1)return;
+    const remainingIndex=insertionSlot-(insertionSlot>movingIndex?1:0);
+    const before=remainingIndex<=0?rows[movingIndex===0?1:0]:
+      (remainingIndex>=rows.length-1?null:
+        rows[remainingIndex<movingIndex?remainingIndex:remainingIndex+1]);
     animateRowsAround(()=>{
-      if(before){if(moving.nextElementSibling!==before)body.insertBefore(moving,before)}
+      if(before){if(before!==moving&&moving.nextElementSibling!==before)body.insertBefore(moving,before)}
       else if(body.lastElementChild!==moving)body.appendChild(moving);
     });
   };
@@ -3669,12 +3773,11 @@ function renderQueue(){
       ${coverImg(t)}
       <div class="meta" data-qplay="${i}"><div class="tt">${esc(t.title)}</div>
       <div class="ta">${esc(t.artist||"")}</div></div>
-      <button class="q-drag-handle" type="button" data-qdrag="${i}" aria-label="按住拖动调整播放顺序">
+      <button class="q-drag-handle" type="button" data-qdrag="${i}" aria-keyshortcuts="ArrowUp ArrowDown" aria-label="按住拖动调整播放顺序；也可使用方向键上下移动">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"/></svg>
       </button>
     </div>`).join("");
   observeArt(body,queue);
-  body.querySelectorAll("[data-qplay]").forEach(el=>el.onclick=()=>playAt(+el.dataset.qplay));
 }
 /* bottom sheet */
 function openSheet(title,sub,items){
@@ -4058,7 +4161,7 @@ document.addEventListener("DOMContentLoaded",init);
     if(!m){toast("没识别到网易云歌单 ID");return}
     busy("导入网易云歌单中…");
     try{
-      var r=await fetch(WORKER_BASE+"/netease-playlist?id="+m[1],{headers:{"X-Music-Key":WORKER_KEY}});
+      var r=await fetch(WORKER_BASE+"/netease-playlist?id="+m[1],{});
       var d=await r.json();
       if(!r.ok||!d.tracks||!d.tracks.length)throw new Error(d.error||"歌单为空或不公开");
       S.playlists.unshift({id:uid(),name:d.name||"网易云歌单",cover:d.cover||"",tracks:d.tracks,source:"netease"});
