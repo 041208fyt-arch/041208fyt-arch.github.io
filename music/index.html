@@ -1574,6 +1574,23 @@ function armPlaybackWatchdog(mode,id,timeout=16000){
 function retryAudioSource(id,startAt,seq){
   if(seq!==playSeq||playMode!=="audio"||currentVideoId!==id||audioRetryPending)return;
   if(String(currentProviderId||"").startsWith("musicfree:")){
+    const tries=Number(audioEl.dataset.mfRetries||0);
+    if(tries<2&&audioEl.src){
+      audioEl.dataset.mfRetries=String(tries+1);
+      clearPlaybackWatchdog();
+      setTrackLoading(true,"音源中断，正在断点重试…");
+      const resumeAt=startAt||audioEl.currentTime||0,src=audioEl.src;
+      setTimeout(()=>{
+        if(seq!==playSeq||currentVideoId!==id)return;
+        try{audioEl.src=src;audioEl.load();
+          if(resumeAt>1)audioEl.addEventListener("loadedmetadata",()=>{
+            try{audioEl.currentTime=resumeAt}catch(e){}},{once:true});
+          audioEl.play().catch(()=>{});
+          armPlaybackWatchdog("audio",id);
+        }catch(e){}
+      },800*(tries+1));
+      return;
+    }
     clearPlaybackWatchdog();setTrackLoading(false);
     toast("第三方插件音源无法播放，正在切换下一首",3600);
     nextTrack(true);return;
@@ -1784,7 +1801,7 @@ function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=nu
   if(preEl&&startAt===0&&audioEl.currentTime>0.05){
     try{audioEl.currentTime=0}catch(e){}
   }
-  audioEl.dataset.playToken=String(playSeq);
+  audioEl.dataset.playToken=String(playSeq);audioEl.dataset.mfRetries="0";
   audioEl.dataset.playVideoId=id;
   audioRetryPending=false;
   if(ytReady&&ytPlayer)try{ytPlayer.pauseVideo()}catch(e){}
