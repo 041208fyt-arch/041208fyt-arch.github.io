@@ -225,13 +225,13 @@ body.paused .bars i{animation-play-state:paused}
 #panel-lyrics .lyrics-scroll{
   position:relative;z-index:1;flex:1;min-height:0;width:100%;overflow-y:auto;overscroll-behavior:contain;
   padding:18px 25px calc(var(--safe-b) + 24px);
-  -webkit-overflow-scrolling:touch;scroll-behavior:auto;scrollbar-width:none;scroll-padding-block:42%;
-  mask-image:linear-gradient(to bottom,transparent 0%,#000 13%,#000 87%,transparent 100%);
-  -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 13%,#000 87%,transparent 100%);
+  -webkit-overflow-scrolling:touch;scroll-behavior:auto;scrollbar-width:none;scroll-padding-block:16%;
+  mask-image:linear-gradient(to bottom,transparent 0%,#000 5%,#000 88%,transparent 100%);
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 5%,#000 88%,transparent 100%);
 }
 #panel-lyrics .lyrics-scroll.has-synced-lyrics{
   --lyrics-edge-space:clamp(220px,42dvh,380px);
-  padding:10px 25px calc(var(--lyrics-edge-space) + var(--safe-b) + 18px);
+  padding:16dvh 25px calc(var(--lyrics-edge-space) + var(--safe-b) + 18px);
 }
 #panel-lyrics .lyrics-scroll::-webkit-scrollbar{display:none}
 #panel-lyrics .lyric-line{
