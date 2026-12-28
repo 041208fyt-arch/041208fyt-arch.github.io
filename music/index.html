@@ -225,13 +225,13 @@ body.paused .bars i{animation-play-state:paused}
 #panel-lyrics .lyrics-scroll{
   position:relative;z-index:1;flex:1;min-height:0;width:100%;overflow-y:auto;overscroll-behavior:contain;
   padding:18px 25px calc(var(--safe-b) + 24px);
-  -webkit-overflow-scrolling:touch;scroll-behavior:auto;scrollbar-width:none;scroll-padding-block:16%;
+  -webkit-overflow-scrolling:touch;scroll-behavior:auto;scrollbar-width:none;scroll-padding-block:9%;
   mask-image:linear-gradient(to bottom,transparent 0%,#000 5%,#000 88%,transparent 100%);
   -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 5%,#000 88%,transparent 100%);
 }
 #panel-lyrics .lyrics-scroll.has-synced-lyrics{
   --lyrics-edge-space:clamp(220px,42dvh,380px);
-  padding:16dvh 25px calc(var(--lyrics-edge-space) + var(--safe-b) + 18px);
+  padding:9dvh 25px calc(var(--lyrics-edge-space) + var(--safe-b) + 18px);
 }
 #panel-lyrics .lyrics-scroll::-webkit-scrollbar{display:none}
 #panel-lyrics .lyric-line{
@@ -483,7 +483,7 @@ img{transition:opacity .25s}
 .track-row:active,.q-row:active{background:rgba(255,255,255,.06)}
 .q-sec{font-size:13px;font-weight:800;color:var(--sub);margin:14px 2px 6px;letter-spacing:.02em}
 .q-row.cur .tt{color:#fff}
-</style>
+.alb-card{flex:none;width:132px}.alb-card img{width:132px;height:132px;border-radius:8px;object-fit:cover;background:#232323}.alb-card .tt{font-size:13px;font-weight:700;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.alb-card .ta{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.browse-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.browse-tile{border-radius:10px;padding:16px 14px;min-height:76px;font-size:16px;font-weight:800;text-align:left;color:#fff}</style>
 </head>
 <body class="paused">
 <div id="app">
@@ -495,6 +495,7 @@ img{transition:opacity .25s}
     <div class="home-chips" aria-label="首页内容导航"><button class="hchip on" type="button" data-home-scroll="home-shortcuts">全部</button><button class="hchip" type="button" data-home-scroll="home-recent-section">最近播放</button><button class="hchip" type="button" data-home-scroll="home-featured-section">歌单</button><button class="hchip" type="button" id="home-favorites">喜欢的歌曲</button></div>
     <section class="home-section" id="home-shortcuts"><div class="home-section-head"><h2 class="sec">常听歌单</h2><button class="home-more" id="home-view-all" type="button">查看全部</button></div><div id="home-playlists"></div></section>
     <section class="home-section" id="home-recent-section"><div class="home-section-head"><h2 class="sec">最近常听</h2><button class="home-more" id="home-recent-more" type="button">全部</button></div><div id="home-recent" class="home-recent-list"></div></section>
+    <section class="home-section" id="home-albums-section"><div class="home-section-head"><h2 class="sec">专辑</h2></div><div id="home-albums" class="home-feature-strip"></div></section>
     <section class="home-section" id="home-featured-section"><div class="home-section-head"><h2 class="sec">歌单精选</h2><button class="home-more" id="home-featured-more" type="button">更多</button></div><div id="home-featured" class="home-feature-strip"></div></section>
   </section>
   <!-- SEARCH -->
@@ -505,7 +506,7 @@ img{transition:opacity .25s}
       <button class="btn btn-green" id="search-btn">搜索</button>
     </div>
     <div class="chips" id="search-chips" style="margin-top:14px"></div>
-    <div id="search-results" style="margin-top:8px"></div>
+    <div id="search-browse"></div><div id="search-results" style="margin-top:8px"></div>
   </section>
   <!-- LIBRARY -->
   <section class="view" id="view-library">
@@ -646,6 +647,18 @@ img{transition:opacity .25s}
 m.addEventListener("touchstart",function(e){x0=e.touches[0].clientX},{passive:true});
 m.addEventListener("touchend",function(e){if(x0===null)return;var dx=e.changedTouches[0].clientX-x0;x0=null;
 if(dx<-60&&typeof nextTrack==="function")nextTrack();else if(dx>60&&typeof prevTrack==="function")prevTrack();},{passive:true});})();
+
+(function(){
+function albums(){var map={};(S.playlists||[]).forEach(function(pl){(pl.tracks||[]).forEach(function(t){if(t.album){var k=t.album+"|"+(t.artist||"").split(",")[0];if(!map[k])map[k]={name:t.album,artist:(t.artist||"").split(",")[0],cover:t.cover||t.artwork||"",tracks:[]};map[k].tracks.push(t);}})});return Object.values(map).filter(function(a){return a.tracks.length>=3}).sort(function(a,b){return b.tracks.length-a.tracks.length}).slice(0,12)}
+function renderAlbums(){var el=document.getElementById("home-albums");if(!el)return;var list=albums();var sec=document.getElementById("home-albums-section");if(sec)sec.style.display=list.length?"":"none";
+el.innerHTML=list.map(function(a,i){return '<button class="alb-card" data-alb="'+i+'">'+(a.cover?'<img src="'+a.cover+'" alt="">':'<img alt="">')+'<div class="tt">'+a.name+'</div><div class="ta">'+a.artist+" · "+a.tracks.length+' 首</div></button>'}).join("");
+el.querySelectorAll("[data-alb]").forEach(function(b){b.onclick=function(){var a=list[+b.dataset.alb];if(typeof setQueue==="function")setQueue(a.tracks,0,a.name);else if(typeof playAt==="function"){window.queue=a.tracks;playAt(0)}}});}
+var colors=["#7358ff","#e13300","#1e3264","#e8115b","#148a08","#bc5900","#777777","#0d73ec"];
+function renderBrowse(){var el=document.getElementById("search-browse");if(!el)return;var names=[];(S.playlists||[]).forEach(function(pl){(pl.tracks||[]).forEach(function(t){var a=(t.artist||"").split(",")[0].trim();if(a&&names.indexOf(a)<0)names.push(a)})});
+el.innerHTML='<h2 class="sec" style="margin-top:22px">浏览艺人</h2><div class="browse-grid">'+names.slice(0,8).map(function(n,i){return '<button class="browse-tile" style="background:'+colors[i%colors.length]+'" data-artist="'+n+'">'+n+'</button>'}).join("")+"</div>";
+el.querySelectorAll("[data-artist]").forEach(function(b){b.onclick=function(){var q=document.getElementById("search-q");q.value=b.dataset.artist;document.getElementById("search-btn").click()}});}
+setTimeout(function(){renderAlbums();renderBrowse()},600);
+})();
 </script>
 <script>
 "use strict";
