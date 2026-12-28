@@ -1257,7 +1257,8 @@ function splitMusicMatchArtists(value){
   const parts=source.flatMap(part=>{
     const raw=musicFreeValueText(part);
     if(!raw)return [];
-    return raw.split(/\s*(?:,|，|、|&|＆|;|；|\+|\/|／|·|•|｜|\|)\s*|\s+(?:feat(?:uring)?\.?|ft\.?|with|and|x|×)\s+/i);
+    return raw.replace(/[（(]\s*(?:feat(?:uring)?\.?|ft\.?)\s*/ig,", ")
+      .split(/\s*(?:,|，|、|&|＆|;|；|\+|\/|／|·|•|｜|\|)\s*|\s+(?:feat(?:uring)?\.?|ft\.?|with|and|x|×)\s+/i);
   });
   const result=[],seen=new Set();
   for(const part of parts){
@@ -1303,7 +1304,7 @@ function musicArtistSimilarity(a,b){
   if(!a||!b)return 0;
   if(a===b)return 1;
   const shorter=a.length<=b.length?a:b,longer=a.length>b.length?a:b;
-  if(shorter.length>=4&&longer.includes(shorter)&&shorter.length/longer.length>=.68)return .94;
+  if(shorter.length>=4&&longer.includes(shorter)&&shorter.length/longer.length>=.6)return .94;
   if(Math.min(a.length,b.length)<4)return 0;
   return musicLevenshteinSimilarity(a,b);
 }
