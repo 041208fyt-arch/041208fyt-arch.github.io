@@ -14,11 +14,9 @@
  *   GET /search?q=
  *   GET /playlist?id=&type=playlist|album|track
  *
- * Auth: header `X-Music-Key` must match env secret MUSIC_KEY.
- * This is obfuscation, not real security: the key ships in the public
- * site's JS. It only stops casual scraping / random abuse. CORS is
- * restricted to the GitHub Pages and Cloudflare Pages origins (+ localhost for testing) and a
- * best-effort per-IP rate limit runs in memory (per isolate).
+ * Public browser API: the old client-embedded key was not a secret and has
+ * been removed. Access is origin-checked, with Cloudflare Rate Limiting API
+ * bindings for per-IP API/stream quotas and an in-memory local fallback.
  */
 
 const ALLOWED_ORIGINS = new Set([
@@ -33,7 +31,86 @@ const RESOLVE_DEADLINE_MS = 12000;
 const SEARCH_DEADLINE_MS = 9000;
 const FORMATS_DEADLINE_MS = 8500;
 const PLAYLIST_DEADLINE_MS = 9000;
+const STREAM_CONNECT_TIMEOUT_MS = 12000;
+const STREAM_MAX_REDIRECTS = 3;
+
+function isAllowedStreamUrl(url) {
+  return !!url &&
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !url.port &&
+    /(^|\.)googlevideo\.com$/i.test(url.hostname);
+}
+
+function normalizeSingleByteRange(value) {
+  if (!value) return "";
+  const range = String(value).trim();
+  if (!range || range.length > 128) return null;
+  const match = range.match(/^bytes=(\d*)-(\d*)$/i);
+  if (!match || (!match[1] && !match[2])) return null;
+  try {
+    if (match[1] && match[2] && BigInt(match[1]) > BigInt(match[2])) return null;
+  } catch {
+    return null;
+  }
+  return range;
+}
+
+async function fetchStreamUpstream(initialUrl, headers, clientSignal) {
+  let current = new URL(initialUrl);
+  for (let redirectCount = 0; redirectCount <= STREAM_MAX_REDIRECTS; redirectCount++) {
+    if (!isAllowedStreamUrl(current))
+      throw new Error("音频上游地址不是允许的 HTTPS googlevideo 地址");
+
+    const controller = new AbortController();
+    const abortFromClient = () => controller.abort();
+    if (clientSignal) {
+      if (clientSignal.aborted) controller.abort();
+      else clientSignal.addEventListener("abort", abortFromClient, { once: true });
+    }
+    const timer = setTimeout(() => controller.abort(), STREAM_CONNECT_TIMEOUT_MS);
+    let response;
+    try {
+      response = await fetch(current.toString(), {
+        headers,
+        redirect: "manual",
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+      if (clientSignal) clientSignal.removeEventListener("abort", abortFromClient);
+    }
+
+    if (response.url) {
+      let finalUrl;
+      try { finalUrl = new URL(response.url); }
+      catch { throw new Error("音频上游返回了无效地址"); }
+      if (!isAllowedStreamUrl(finalUrl))
+        throw new Error("音频上游跳转到了非 googlevideo 地址");
+    }
+
+    if (response.status < 300 || response.status >= 400) return response;
+    const location = response.headers.get("Location");
+    if (!location) throw new Error("音频上游重定向缺少 Location");
+    if (redirectCount === STREAM_MAX_REDIRECTS)
+      throw new Error("音频上游重定向次数过多");
+
+    let nextUrl;
+    try { nextUrl = new URL(location, current); }
+    catch { throw new Error("音频上游重定向地址无效"); }
+    if (!isAllowedStreamUrl(nextUrl))
+      throw new Error("音频上游重定向到了不允许的地址");
+    if (response.body) {
+      try { await response.body.cancel(); } catch {}
+    }
+    current = nextUrl;
+  }
+  throw new Error("音频上游重定向次数过多");
+}
+
 const RATE_LIMIT_PER_MIN = 90;
+const STREAM_RATE_LIMIT_PER_MIN = 240;
 const RESOLVE_CACHE_TTL_SECONDS = 120;
 const SEARCH_CACHE_TTL_SECONDS = 300;
 const FORMATS_CACHE_TTL_SECONDS = 120;
@@ -65,7 +142,10 @@ function isAllowedOrigin(origin) {
 function corsHeaders(origin) {
   const h = {
     "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Music-Key",
+    // Keep the retired header name during rollout so the previous Pages build
+    // can still pass CORS preflight. Its value is ignored and is not authentication.
+    "Access-Control-Allow-Headers": "Content-Type, Range, X-Music-Key",
+    "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };
@@ -88,18 +168,32 @@ function errorResponse(origin, status, code, message) {
   return jsonResponse(origin, status, { ok: false, error: { code, message } });
 }
 
-function rateLimited(ip) {
+function rateLimited(ip, limit = RATE_LIMIT_PER_MIN, scope = "api") {
   const now = Date.now();
-  let bucket = rateBuckets.get(ip);
+  const bucketKey = scope + ":" + String(ip || "unknown");
+  let bucket = rateBuckets.get(bucketKey);
   if (!bucket || now >= bucket.resetAt) {
     bucket = { count: 0, resetAt: now + 60_000 };
-    rateBuckets.set(ip, bucket);
+    rateBuckets.set(bucketKey, bucket);
     if (rateBuckets.size > 5000) {
-      for (const [k, v] of rateBuckets) if (now >= v.resetAt) rateBuckets.delete(k);
+      for (const [key, value] of rateBuckets) if (now >= value.resetAt) rateBuckets.delete(key);
     }
   }
   bucket.count += 1;
-  return bucket.count > RATE_LIMIT_PER_MIN;
+  return bucket.count > limit;
+}
+
+async function isRequestRateLimited(env, ip, isStream) {
+  const binding = isStream ? env?.MM_STREAM_RATE_LIMIT : env?.MM_API_RATE_LIMIT;
+  if (binding && typeof binding.limit === "function") {
+    try {
+      const result = await binding.limit({ key: String(ip || "unknown") });
+      return !result || result.success !== true;
+    } catch (error) {
+      console.warn("[My Music] Cloudflare rate-limit binding failed; using local fallback.", error);
+    }
+  }
+  return rateLimited(ip,isStream?STREAM_RATE_LIMIT_PER_MIN:RATE_LIMIT_PER_MIN,isStream?"stream":"api");
 }
 
 async function fetchWithTimeout(url, ms, init = {}) {
@@ -782,12 +876,8 @@ export default {
     }
     if (!isAllowedOrigin(origin))
       return errorResponse(origin, 403, "origin_forbidden", "Origin 不在允许列表");
-    if (!env || !env.MUSIC_KEY)
-      return errorResponse(origin, 503, "not_configured", "Worker 未设置 MUSIC_KEY secret");
-    if (request.headers.get("X-Music-Key") !== env.MUSIC_KEY && url.searchParams.get("k") !== env.MUSIC_KEY)
-      return errorResponse(origin, 401, "unauthorized", "X-Music-Key 不正确");
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    if (url.pathname !== "/stream" && rateLimited(ip))
+    if (await isRequestRateLimited(env, ip, url.pathname === "/stream"))
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
@@ -802,17 +892,24 @@ export default {
       }
       if (url.pathname === "/stream") {
         const target = url.searchParams.get("u") || "";
-        let tu; try { tu = new URL(target); } catch { return errorResponse(origin, 400, "bad_url", "u 无效"); }
-        if (!/(^|\.)googlevideo\.com$/.test(tu.hostname))
-          return errorResponse(origin, 403, "host_forbidden", "只代理 googlevideo");
+        let tu;
+        try { tu = new URL(target); }
+        catch { return errorResponse(origin, 400, "bad_url", "u 无效"); }
+        if (!isAllowedStreamUrl(tu))
+          return errorResponse(origin, 403, "host_forbidden", "只允许 HTTPS googlevideo 地址");
+
         const headers = {};
-        const range = request.headers.get("Range");
+        const range = normalizeSingleByteRange(request.headers.get("Range"));
+        if (range === null)
+          return errorResponse(origin, 416, "bad_range", "只支持单段有效的 bytes Range");
         if (range) headers["Range"] = range;
-        const up = await fetch(tu.toString(), { headers });
+
+        const up = await fetchStreamUpstream(tu, headers, request.signal);
         const out = new Headers(corsHeaders(origin));
         for (const h of ["Content-Type","Content-Length","Content-Range","Accept-Ranges"])
           if (up.headers.get(h)) out.set(h, up.headers.get(h));
         out.set("Cache-Control", "private, max-age=300");
+        out.set("X-Content-Type-Options", "nosniff");
         return new Response(up.body, { status: up.status, headers: out });
       }
       if (url.pathname === "/netease-playlist") {
@@ -829,4 +926,5 @@ export default {
 };
 
 // Exported for node unit tests (ignored by the Workers runtime).
-export { scoreCandidate, rankCandidates, pickFormats, parseSpotifyEmbed, normalizeSearchResults };
+export { scoreCandidate, rankCandidates, pickFormats, parseSpotifyEmbed, normalizeSearchResults,
+  isAllowedStreamUrl, normalizeSingleByteRange, fetchStreamUpstream, rateLimited, isRequestRateLimited };
