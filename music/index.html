@@ -2557,6 +2557,15 @@ async function playAt(index,{fromHistory=false}={}){
       const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
       rankedChoices=rankMusicFreeCandidates(currentTrack,items.slice(0,20),rec)
         .filter(entry=>entry.match.accepted).map(entry=>entry.item);
+      if(!rankedChoices.length){
+        // Retry with title-only query: artist name may push the right version out of top results.
+        const result2=await MusicFreePluginRuntime.call(rec.platform,"search",
+          [(currentTrack.title||"").trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
+        if(seq!==matchSeq||controller.signal.aborted)return;
+        const items2=Array.isArray(result2)?result2:(Array.isArray(result2?.data)?result2.data:[]);
+        rankedChoices=rankMusicFreeCandidates(currentTrack,items2.slice(0,30),rec)
+          .filter(entry=>entry.match.accepted).map(entry=>entry.item);
+      }
       choice=rankedChoices[0]||null;
     }
     if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
