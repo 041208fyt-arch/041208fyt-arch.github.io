@@ -919,8 +919,9 @@ async function handleNeteaseUrl(origin, url) {
     engines.forEach(engine => engine.run().then(async value => {
       if (!value) return done();
       try {
-        const h = await fetch(value, { method: "HEAD", signal: AbortSignal.timeout(4000) });
-        const size = Number(h.headers.get("Content-Length")) || 0;
+        const h = await fetch(value, { headers: { "Range": "bytes=0-0" }, signal: AbortSignal.timeout(4000) });
+        const range = h.headers.get("Content-Range") || "";
+        const size = Number((range.split("/")[1] || "").trim()) || Number(h.headers.get("Content-Length")) || 0;
         if (size && size < 1200000) return done();
       } catch (e) {}
       resolve({ url: value, source: engine.source });
