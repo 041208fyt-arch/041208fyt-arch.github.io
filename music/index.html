@@ -2725,8 +2725,11 @@ setInterval(()=>{
   }
   if("mediaSession" in navigator&&currentTrack&&dur){
     try{navigator.mediaSession.playbackState=playerState===1?"playing":"paused";
-    if(navigator.mediaSession.setPositionState)
-      navigator.mediaSession.setPositionState({duration:dur,position:Math.min(cur,dur),playbackRate:playerState===1?1:0});
+    if(navigator.mediaSession.setPositionState && Number.isFinite(dur) && dur > 0){
+      const position = Number.isFinite(cur) ? Math.min(Math.max(0, cur), dur) : 0;
+      // playbackState carries play/pause; playbackRate must remain a valid positive speed.
+      navigator.mediaSession.setPositionState({duration:dur,position,playbackRate:1});
+    }
     }catch(e){}}
   try{const base=S.volume/100;let v=base;
     if(sleepEndsAt){const left=(sleepEndsAt-Date.now())/1000;if(left<10&&left>0)v=base*Math.max(0,left/10)}
