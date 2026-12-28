@@ -636,12 +636,12 @@ img{transition:opacity .25s}
 <div id="toast"></div>
 <script src="musicfree-plugin-runtime.js"></script>
 <script>
+"use strict";
 (function(){
   var hour=new Date().getHours();
   var greeting=document.getElementById("home-greeting");
   if(greeting)greeting.textContent=hour<12?"Good morning":hour<18?"Good afternoon":"Good evening";
 })();
-"use strict";
 /* ============ utils ============ */
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
