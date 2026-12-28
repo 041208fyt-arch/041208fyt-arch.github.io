@@ -2728,6 +2728,8 @@ async function playAt(index,{fromHistory=false}={}){
     startAudio(fmt,currentVideoId,0);
   }catch(error){
     if(seq!==matchSeq||controller.signal.aborted)return;
+    diagAwaitingAudio=false;
+    if(activePlaybackDiag&&activePlaybackDiag.playSeq===playSeq)activePlaybackDiag.waiting=false;
     diagSteps.push({stage:"netease-failed",error:String(error&&error.message||error)});
     try{
       setTrackLoading(true,"网易云不可用，正在切换 YouTube 备用音源…");
