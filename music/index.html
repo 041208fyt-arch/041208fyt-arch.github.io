@@ -1375,8 +1375,8 @@ async function searchNetEaseCandidates(track,record,options={}){
   const pluginTimeoutMs=Math.max(1000,Math.min(15000,Number(options.pluginTimeoutMs)||10000));
   const pluginTitleTimeoutMs=Math.max(1000,Math.min(12000,Number(options.pluginTitleTimeoutMs)||7000));
   const steps=[];
-  const toAccepted=items=>rankMusicFreeCandidates(track,items.slice(0,limit),record)
-    .filter(entry=>entry.match.accepted);
+  const rankItems=items=>rankMusicFreeCandidates(track,items.slice(0,limit),record);
+  const toCandidates=ranked=>ranked.filter(entry=>entry.match.accepted).map(entry=>entry.item);
   const describe=ranked=>({
     bestScore:ranked[0]?ranked[0].match.score:null,
     bestTitleSimilarity:ranked[0]?Number(ranked[0].match.titleSimilarity.toFixed(3)):null,
@@ -1391,10 +1391,10 @@ async function searchNetEaseCandidates(track,record,options={}){
         id:song.id,title:song.title,artist:song.artist,duration:song.duration,
         album:song.album,artwork:song.cover,extra:{source:"netease",url_id:song.id}
       }));
-      const ranked=toAccepted(items);
+      const ranked=rankItems(items);
       steps.push({stage,source:"worker",ms:Math.round(performance.now()-started),
         resultCount:items.length,...describe(ranked),status:"ok"});
-      return{ok:true,candidates:ranked.map(entry=>entry.item)};
+      return{ok:true,candidates:toCandidates(ranked)};
     }catch(error){
       if(signal&&signal.aborted)throw error;
       steps.push({stage,source:"worker",ms:Math.round(performance.now()-started),
@@ -1408,10 +1408,10 @@ async function searchNetEaseCandidates(track,record,options={}){
       const result=await MusicFreePluginRuntime.call(record.platform,"search",
         [query,1,"music"],{signal,timeoutMs});
       const items=Array.isArray(result)?result:(Array.isArray(result&&result.data)?result.data:[]);
-      const ranked=toAccepted(items);
+      const ranked=rankItems(items);
       steps.push({stage,source:"plugin",ms:Math.round(performance.now()-started),
         resultCount:items.length,...describe(ranked),status:"ok"});
-      return ranked.map(entry=>entry.item);
+      return toCandidates(ranked);
     }catch(error){
       if(signal&&signal.aborted)throw error;
       steps.push({stage,source:"plugin",ms:Math.round(performance.now()-started),
