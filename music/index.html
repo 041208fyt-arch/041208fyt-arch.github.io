@@ -1488,13 +1488,13 @@ function isRelevantMusicFreeCandidate(match){
   if(!match)return false;
   if(match.accepted)return true;
   // Same base song with a different recording/version remains manually selectable.
-  if(match.sameBaseTitle&&match.artistOverlap>0)return true;
+  if(match.sameBaseTitle&&match.primaryArtistMatch)return true;
   if(match.exactTitle){
-    return match.artistOverlap>0||
+    return match.primaryArtistMatch||
       (!match.candidateHasArtist&&match.durationDiff!==null&&match.durationDiff<=12);
   }
-  // Fuzzy titles need a verified primary artist and a high similarity score.
-  return match.titleSimilarity>=.90&&match.primaryArtistMatch;
+  // Fuzzy titles need both a verified primary artist and near-identical title.
+  return match.titleSimilarity>=.96&&match.primaryArtistMatch;
 }
 
 function musicFreePageIsEnd(root,outer){
