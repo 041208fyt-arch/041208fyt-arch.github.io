@@ -474,11 +474,6 @@ img{transition:opacity .25s}
 .pl-head{position:relative}
 
 /* visual batch: lyrics preview / sticky / home rows / swipe / queue sections */
-#np-lyric-preview{display:none;margin:10px 0 2px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.08);cursor:pointer;text-align:left}
-#np-lyric-preview.on{display:block}
-#np-lyric-preview .lp-cur{font-size:16px;font-weight:750;color:#fff;line-height:1.35}
-#np-lyric-preview .lp-next{font-size:13px;color:rgba(255,255,255,.55);margin-top:3px;line-height:1.35}
-#np-lyric-preview .lp-label{font-size:10px;letter-spacing:.14em;color:rgba(255,255,255,.45);font-weight:800;margin-bottom:5px}
 .pl-sticky{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;padding:10px 4px;background:rgba(18,18,18,.92);backdrop-filter:blur(14px);opacity:0;pointer-events:none;transform:translateY(-6px);transition:opacity .18s,transform .18s}
 .pl-sticky.show{opacity:1;pointer-events:auto;transform:none}
 .pl-sticky .ps-name{flex:1;min-width:0;font-size:16px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -617,7 +612,6 @@ img{transition:opacity .25s}
       <input type="range" id="seek" min="0" max="1000" value="0">
       <div class="times"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
     </div>
-    <div id="np-lyric-preview" role="button" aria-label="打开歌词"><div class="lp-label">歌词</div><div class="lp-cur"></div><div class="lp-next"></div></div>
     <div id="np-ctl">
       <button class="np-side" id="ctl-shuffle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c4.5 0 6 10 10.5 10H21"/><path d="M18 14l3 3-3 3"/><path d="M3 17h3.5c1.8 0 3-1.6 4.2-3.6"/><path d="M13.3 10.6C14.5 8.6 15.7 7 17.5 7H21"/><path d="M18 4l3 3-3 3"/></svg></button>
       <button class="np-side" id="ctl-prev" style="color:#fff"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2.5v14H6zM20 5.5v13L9.5 12z"/></svg></button>
@@ -2930,8 +2924,7 @@ function updateLyricsTheme(track,cover){
   image.src=cover;
 }
 function updateLyricPreview(idx){
-  const card=$("#np-lyric-preview");if(!card)return;
-  if(!lyricsData||!["synced","word-synced"].includes(lyricsData.type)||!lyricsData.lines||!lyricsData.lines.length){card.classList.remove("on");return}
+  const card=$("  if(!lyricsData||!["synced","word-synced"].includes(lyricsData.type)||!lyricsData.lines||!lyricsData.lines.length){card.classList.remove("on");return}
   const cur=idx>=0?lyricsData.lines[idx]:null;
   const next=lyricsData.lines[idx+1]||null;
   card.querySelector(".lp-cur").textContent=cur?cur.text:(next?next.text:"");
@@ -2971,8 +2964,7 @@ async function loadLyrics(track){
       $$("#lyrics-body .lyric-line").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
     }else{
       $("#lyrics-body").innerHTML='<div class="lyric-plain">'+esc(d.text)+'</div>';
-      const pc=$("#np-lyric-preview");if(pc){const ls=String(d.text||"").split("\n").filter(Boolean);pc.querySelector(".lp-cur").textContent=ls[0]||"";pc.querySelector(".lp-next").textContent=ls[1]||"";pc.classList.toggle("on",!!ls.length)}
-    }
+      const pc=$("    }
     syncLyric(curTime(),true);
   }catch(error){
     console.error("[My Music] 歌词渲染失败：",error);
@@ -4033,8 +4025,7 @@ function init(){
   $("#seek").addEventListener("change",e=>{seeking=false;
     const dur=durTime();
     if(dur)seekTo(e.target.value/1000*dur)});
-  const lp=$("#np-lyric-preview");if(lp)lp.onclick=()=>$("#tool-lyrics").click();
-  $("#tool-lyrics").onclick=()=>{
+  const lp=$("  $("#tool-lyrics").onclick=()=>{
     $("#panel-queue").classList.remove("on");
     const panel=$("#panel-lyrics"),opening=!panel.classList.contains("on");
     panel.classList.toggle("on",opening);
