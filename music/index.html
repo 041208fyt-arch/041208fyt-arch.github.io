@@ -22,7 +22,7 @@
   --green:#1ed760;--green2:#1db954;--text:#fff;--sub:#b3b3b3;--sub2:#cbcbcb;
   --red:#f3727f;--orange:#ffa42b;
   --shadow:rgba(0,0,0,.5) 0 8px 24px;--shadow2:rgba(0,0,0,.3) 0 8px 8px;
-  --safe-b:env(safe-area-inset-bottom,0px);--safe-t:max(env(safe-area-inset-top,0px),54px);
+  --safe-b:env(safe-area-inset-bottom,0px);--safe-t:max(env(safe-area-inset-top,0px),60px);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0;width:100%;max-width:100vw;overflow-x:clip;background:var(--bg);color:var(--text);
@@ -135,7 +135,7 @@ body.paused .bars i{animation-play-state:paused}
 #np.on{transform:translateY(0)}
 #np-bg{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(60px) saturate(1.4) brightness(.55);opacity:.9}
 #np-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.25),rgba(0,0,0,.55) 55%,rgba(0,0,0,.88))}
-#np-in{position:relative;height:100%;display:flex;flex-direction:column;padding:calc(var(--safe-t) + 8px) 24px calc(var(--safe-b) + 16px)}
+#np-in{position:relative;height:100%;display:flex;flex-direction:column;padding:calc(var(--safe-t) + 14px) 24px calc(var(--safe-b) + 16px)}
 #np-top{display:flex;align-items:center;justify-content:space-between}
 #np-top .from{font-size:12px;color:var(--sub2);text-align:center;flex:1;min-width:0}
 #np-top .from b{display:block;color:#fff;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -206,9 +206,9 @@ body.paused .bars i{animation-play-state:paused}
 }
 #panel-lyrics.on{transform:translateY(0)}
 #panel-lyrics .lyrics-topbar{
-  position:relative;z-index:2;flex:none;min-height:calc(var(--safe-t) + 82px);
+  position:relative;z-index:2;flex:none;min-height:calc(var(--safe-t) + 104px);
   display:grid;grid-template-columns:46px minmax(0,1fr) 46px;align-items:center;
-  padding:calc(var(--safe-t) + 7px) 18px 10px;
+  padding:calc(var(--safe-t) + 12px) 18px 12px;
 }
 .lyrics-back{
   width:40px;height:40px;border-radius:50%;display:grid;place-items:center;
@@ -224,10 +224,14 @@ body.paused .bars i{animation-play-state:paused}
 .lyrics-top-spacer{width:40px;height:40px}
 #panel-lyrics .lyrics-scroll{
   position:relative;z-index:1;flex:1;min-height:0;width:100%;overflow-y:auto;overscroll-behavior:contain;
-  padding:18px 25px calc(39dvh + var(--safe-b) + 18px);
+  padding:18px 25px calc(var(--safe-b) + 24px);
   -webkit-overflow-scrolling:touch;scroll-behavior:smooth;scrollbar-width:none;scroll-padding-block:42%;
   mask-image:linear-gradient(to bottom,transparent 0%,#000 13%,#000 87%,transparent 100%);
   -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 13%,#000 87%,transparent 100%);
+}
+#panel-lyrics .lyrics-scroll.has-synced-lyrics{
+  --lyrics-edge-space:clamp(220px,42dvh,380px);
+  padding:var(--lyrics-edge-space) 25px calc(var(--lyrics-edge-space) + var(--safe-b) + 18px);
 }
 #panel-lyrics .lyrics-scroll::-webkit-scrollbar{display:none}
 #panel-lyrics .lyric-line{
@@ -358,7 +362,7 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
 .hchip.on{background:#1ed760;color:#000}
 
 /* Spotify-inspired home refresh */
-#view-home{position:relative;isolation:isolate;padding:calc(var(--safe-t) + 12px) 16px calc(var(--safe-b) + 176px)}
+#view-home{position:relative;isolation:isolate;padding:calc(var(--safe-t) + 16px) 16px calc(var(--safe-b) + 176px)}
 #view-home::before{content:"";position:absolute;z-index:-1;left:0;right:0;top:0;height:320px;pointer-events:none;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(18,18,18,0) 92%)}
 .home-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 20px}
 .home-brand{display:flex;align-items:center;gap:12px;min-width:0}
@@ -630,9 +634,13 @@ img{transition:opacity .25s}
 <div id="sheet"><div class="grab"></div><div id="sheet-body"></div></div>
 <div id="busy"><span class="spin"></span><span id="busy-text">加载中…</span></div>
 <div id="toast"></div>
-<script src="musicfree-plugin-runtime.js">(function(){var h=new Date().getHours();var g=document.getElementById("home-greeting");if(g)g.textContent=h<12?"Good morning":h<18?"Good afternoon":"Good evening";})();
-</script>
+<script src="musicfree-plugin-runtime.js"></script>
 <script>
+(function(){
+  var hour=new Date().getHours();
+  var greeting=document.getElementById("home-greeting");
+  if(greeting)greeting.textContent=hour<12?"Good morning":hour<18?"Good afternoon":"Good evening";
+})();
 "use strict";
 /* ============ utils ============ */
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -3045,6 +3053,7 @@ function updateLyricsTheme(track,cover){
 }
 async function loadLyrics(track){
   const key=trackKey(track);lyricsForKey=key;lyricsData=null;lyricIdx=-1;
+  $("#lyrics-body").classList.remove("has-synced-lyrics");
   $("#lyrics-track-title").textContent=track.title||"—";
   $("#lyrics-track-artist").textContent=track.artist||"—";
   $("#lyrics-body").innerHTML='<div class="lyrics-loading-state" role="status" aria-live="polite"><div class="lyrics-note-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M12 23V7l15-3v16"/><circle cx="8" cy="24" r="4"/><circle cx="23" cy="21" r="4"/></svg></div><div>正在寻找歌词</div><div class="lyrics-loading-caption">正在匹配这首歌的同步歌词</div></div>';
@@ -3064,6 +3073,7 @@ async function loadLyrics(track){
     lyricsData=d;
     if(d.type==="synced"||d.type==="word-synced"){
       if(!Array.isArray(d.lines)||!d.lines.length)throw new Error("同步歌词为空");
+      $("#lyrics-body").classList.add("has-synced-lyrics");
       $("#lyrics-body").innerHTML=d.lines.map((line,index)=>{
         const content=Array.isArray(line.words)&&line.words.length
           ?line.words.map(word=>'<span class="lyric-word future" data-word-start="'+Number(word.t)+'" data-word-end="'+(Number.isFinite(word.end)?word.end:"")+'">'+esc(word.text)+'</span>').join("")
@@ -3108,6 +3118,10 @@ function syncLyric(cur,force=false){
   for(let i=0;i<lyricsData.lines.length;i++){
     if(lyricsData.lines[i].t<=cur)idx=i;else break;
   }
+  if(idx<0&&lyricsData.lines.length){
+    const firstCue=Number(lyricsData.lines[0].t);
+    if(Number.isFinite(firstCue)&&firstCue-cur<=1.2)idx=0;
+  }
   if(idx===lyricIdx&&!force){
     if(lyricsData.type==="word-synced"&&idx>=0)
       updateWordHighlights(cur,$$("#lyrics-body .lyric-line")[idx]);
@@ -3125,8 +3139,13 @@ function syncLyric(cur,force=false){
   if(idx>=0&&lines[idx]&&panel.classList.contains("on")&&Date.now()>=lyricsManualUntil){
     requestAnimationFrame(()=>{
       if(!panel.classList.contains("on")||!lines[idx].isConnected)return;
-      const target=lines[idx],top=target.offsetTop+target.offsetHeight/2-body.clientHeight*.43;
-      body.scrollTo({top:Math.max(0,top),behavior:"smooth"});
+      const target=lines[idx];
+      const bodyRect=body.getBoundingClientRect();
+      const targetRect=target.getBoundingClientRect();
+      const targetCenter=body.scrollTop+targetRect.top-bodyRect.top+targetRect.height/2;
+      const maxScroll=Math.max(0,body.scrollHeight-body.clientHeight);
+      const top=Math.max(0,Math.min(maxScroll,targetCenter-body.clientHeight*.42));
+      body.scrollTo({top,behavior:force?"auto":"smooth"});
     });
   }
 }
@@ -4091,7 +4110,10 @@ function init(){
     const panel=$("#panel-lyrics"),opening=!panel.classList.contains("on");
     panel.classList.toggle("on",opening);
     $("#tool-lyrics").classList.toggle("on",opening);
-    if(opening)syncLyric(curTime(),true);
+    if(opening){
+      lyricsManualUntil=0;
+      syncLyric(curTime(),true);
+    }
   };
   const lyricsBody=$("#lyrics-body");
   if(lyricsBody){
