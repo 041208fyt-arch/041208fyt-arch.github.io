@@ -4,8 +4,7 @@
   let allowedHosts = [];
   const activeCalls = new Map();
   let activeInvocationId = null;
-  // Plugin methods share one worker-global fetch wrapper; serialize calls so the
-  // invocation id stays bound through every await in the active async method.
+  // Serialize plugin calls so async fetches retain the correct call context.
   let invocationQueue = Promise.resolve();
   const nativeFetch = self.fetch.bind(self);
   const sendToHost = self.postMessage.bind(self);
@@ -373,8 +372,10 @@
 
       const executeCall = async function () {
         try {
-          // A call may have been cancelled while waiting behind another plugin call.
+          // A call can be cancelled while waiting behind another plugin method.
           if (controller.signal.aborted) return;
+          // The host starts the execution timeout only after this message.
+          sendToHost({ type: "call-start", id: id });
           if (!pluginDefinition) throw new Error("插件运行环境尚未初始化");
           const fn = pluginDefinition[message.method];
           if (typeof fn !== "function") throw new Error("插件不支持 " + message.method);
@@ -398,8 +399,6 @@
         }
       };
 
-      // This worker has one global fetch wrapper/context slot. Running plugin
-      // methods concurrently would cross-wire invocation IDs and abort signals.
       invocationQueue = invocationQueue.then(executeCall, executeCall);
     }
   });

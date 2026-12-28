@@ -62,6 +62,7 @@
     if (record.pending) {
       for (const entry of record.pending.values()) {
         clearTimeout(entry.timer);
+        clearTimeout(entry.queueTimer);
         if (entry.signal && entry.abort) entry.signal.removeEventListener("abort", entry.abort);
         entry.reject(new Error(reason || "插件运行环境已关闭"));
       }
@@ -141,11 +142,21 @@
           resolve(record);
           return;
         }
+        if (message.type === "call-start") {
+          const pending = record.pending.get(message.id);
+          if (!pending || pending.started) return;
+          pending.started = true;
+          clearTimeout(pending.queueTimer);
+          pending.queueTimer = null;
+          pending.timer = setTimeout(pending.onTimeout, pending.timeoutMs);
+          return;
+        }
         if (message.type === "result" || message.type === "call-error") {
           const pending = record.pending.get(message.id);
           if (!pending) return;
           record.pending.delete(message.id);
           clearTimeout(pending.timer);
+          clearTimeout(pending.queueTimer);
           if (pending.signal && pending.abort) pending.signal.removeEventListener("abort", pending.abort);
           if (message.type === "call-error") pending.reject(new Error(message.error || "插件执行失败"));
           else pending.resolve(message.value);
@@ -260,20 +271,28 @@
     const id = nextCallId++;
     return new Promise(function (resolve, reject) {
       const timeoutMs = Math.max(1000, Math.min(20000, Number(options.timeoutMs || 10000)));
+      const queueTimeoutMs = Math.max(30000, Math.min(60000, timeoutMs * 3));
       const cleanup = function (pending) {
         clearTimeout(pending.timer);
+        clearTimeout(pending.queueTimer);
         if (pending.signal && pending.abort) pending.signal.removeEventListener("abort", pending.abort);
       };
-      const timer = setTimeout(function () {
+      const expire = function (reason, message) {
         const pending = record.pending.get(id);
         if (!pending) return;
         record.pending.delete(id);
         cleanup(pending);
         try { record.worker.postMessage({ type: "cancel", id: id }); } catch (e) {}
-        terminate(record, "插件调用超时");
+        terminate(record, reason);
         active.delete(platform);
-        reject(new Error("插件调用超时（" + timeoutMs + " ms）"));
-      }, timeoutMs);
+        reject(new Error(message));
+      };
+      const onTimeout = function () {
+        expire("插件调用超时", "插件调用超时（" + timeoutMs + " ms）");
+      };
+      const onQueueTimeout = function () {
+        expire("插件调用排队超时", "插件调用排队过久，插件环境已重置");
+      };
       const abort = function () {
         const pending = record.pending.get(id);
         if (!pending) return;
@@ -282,17 +301,27 @@
         try { record.worker.postMessage({ type: "cancel", id: id }); } catch (e) {}
         reject(new DOMException("Aborted", "AbortError"));
       };
-      record.pending.set(id, {
-        resolve: resolve, reject: reject, timer: timer,
-        signal: options.signal || null, abort: abort
-      });
+      const pending = {
+        resolve: resolve,
+        reject: reject,
+        timer: null,
+        queueTimer: null,
+        timeoutMs: timeoutMs,
+        started: false,
+        onTimeout: onTimeout,
+        signal: options.signal || null,
+        abort: abort
+      };
+      record.pending.set(id, pending);
+      // Time spent waiting behind another plugin call is not charged to the
+      // execution timeout. A separate bounded queue watchdog prevents deadlock.
+      pending.queueTimer = setTimeout(onQueueTimeout, queueTimeoutMs);
       if (options.signal) options.signal.addEventListener("abort", abort, { once: true });
       try {
         record.worker.postMessage({ type: "call", id: id, method: method, args: args || [] });
       } catch (error) {
         record.pending.delete(id);
-        clearTimeout(timer);
-        if (options.signal) options.signal.removeEventListener("abort", abort);
+        cleanup(pending);
         reject(error);
       }
     });

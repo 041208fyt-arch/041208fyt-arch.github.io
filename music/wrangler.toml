@@ -4,6 +4,23 @@ compatibility_date = "2026-12-01"
 workers_dev = true
 
 # Free plan is plenty for one listener (100k requests/day).
-# MUSIC_KEY is a secret, set it with:
-#   npx wrangler secret put MUSIC_KEY
-# Never commit the real value here.
+# The browser API is origin-checked and rate-limited; no client-shipped API key is used.
+
+ 
+# Cloudflare Rate Limiting API (requires Wrangler 4.36.0 or later).
+# Limits are approximate and evaluated per Cloudflare location.
+[[ratelimits]]
+name = "MM_API_RATE_LIMIT"
+namespace_id = "8642031"
+
+[ratelimits.simple]
+limit = 90
+period = 60
+
+[[ratelimits]]
+name = "MM_STREAM_RATE_LIMIT"
+namespace_id = "8642032"
+
+[ratelimits.simple]
+limit = 240
+period = 60
