@@ -1470,18 +1470,20 @@ async function resolveMusicFreeMedia(track,signal){
   }
   if(!media){
     const plugin=MusicFreePluginRuntime.get(platform);
-    if(!plugin||!Array.isArray(plugin.methods)||!plugin.methods.includes("getMediaSource"))
-      throw new Error("该插件没有实现 getMediaSource，无法提供在线播放地址");
     let lastError=null;
-    for(const quality of qualities){
-      if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
-      try{
-        const value=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,quality],{signal,timeoutMs:9000});
-        const candidate=typeof value==="string"?{url:value}:value;
-        if(candidate&&candidate.url){media=candidate;break}
-      }catch(error){
-        if(signal&&signal.aborted)throw error;
-        lastError=error;
+    if(!plugin||!Array.isArray(plugin.methods)||!plugin.methods.includes("getMediaSource")){
+      lastError=new Error("该插件没有实现 getMediaSource");
+    }else{
+      for(const quality of qualities){
+        if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+        try{
+          const value=await MusicFreePluginRuntime.call(platform,"getMediaSource",[item,quality],{signal,timeoutMs:9000});
+          const candidate=typeof value==="string"?{url:value}:value;
+          if(candidate&&candidate.url){media=candidate;break}
+        }catch(error){
+          if(signal&&signal.aborted)throw error;
+          lastError=error;
+        }
       }
     }
     if(!media){
