@@ -2643,7 +2643,7 @@ async function playAt(index,{fromHistory=false}={}){
       if(seq!==matchSeq||controller.signal.aborted)return;
       currentProviderId="youtube";currentVideoId=backup.videoId;
       startAudio(backupFormat,backup.videoId,0);
-      toast("网易云不可用，已切换 YouTube 备用音源",4500);
+      toast("网易云失败："+(error&&error.message||error)+"；已切换 YouTube",6000);
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
       setTrackLoading(false);
