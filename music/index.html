@@ -1323,6 +1323,8 @@ function normalizeMusicMatchTitle(value){
     .replace(/\s*\((?:feat(?:uring)?|ft|with)\.?\s*[^)]*\)/ig,"")
     .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s*.+$/ig,"")
     .replace(/\s*[-–—]\s*(?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)\s*$/ig,"")
+    .replace(/\s*[\[(（【](?:explicit|clean|remaster(?:ed)?|deluxe|bonus track)[\])）】]\s*/ig,"")
+    .replace(/\s*[-–—]\s*(?:explicit|clean|remaster(?:ed)?(?:\s+\d{4})?)\s*$/ig,"")
     .replace(/\s+/g," ").trim());
 }
 function splitMusicMatchArtists(value){
@@ -1405,7 +1407,9 @@ function musicFreeVersionFlags(item){
     ["radio-edit",/\bradio\s*edit\b|电台版/i],
     ["demo",/\bdemo\b|小样/i],
     ["cover",/\bcover\b|翻唱/i],
-    ["remaster",/\bremaster(?:ed)?\b|重制版/i]
+    ["remaster",/\bremaster(?:ed)?\b|重制版/i],
+    ["explicit",/\bexplicit\b|成人版|脏版/i],
+    ["clean",/\bclean\b|消音|净版|censored|radio\s*clean/i]
   ];
   return patterns.filter(entry=>entry[1].test(text)).map(entry=>entry[0]).sort();
 }
@@ -1448,16 +1452,19 @@ function scoreMusicFreeCandidate(wanted,candidate){
   }
   const wantedVersion=musicFreeVersionFlags(wanted);
   const candidateVersion=musicFreeVersionFlags(candidate);
-  const versionMismatch=wantedVersion.join("|")!==candidateVersion.join("|");
+  const severe=["live","cover","karaoke","instrumental","nightcore","slowed","sped-up"];
+  const versionMismatch=severe.some(v=>candidateVersion.includes(v)&&!wantedVersion.includes(v));
   if(versionMismatch)score-=42;
+  if(candidateVersion.includes("explicit"))score+=10;
+  if(candidateVersion.includes("clean")&&!wantedVersion.includes("clean"))score-=25;
+  if(candidateVersion.includes("remix")&&!wantedVersion.includes("remix"))score-=18;
+  if(candidateVersion.includes("acoustic")&&!wantedVersion.includes("acoustic"))score-=12;
 
-  const titlePass=exactTitle||titleSimilarity>=.92;
-  // No source artist metadata means the identity cannot be verified safely.
-  // Keep those results visible to manual selection, but never auto-play them.
-  const artistPass=wantedArtists.length
-    ?(primaryArtistMatch||artistOverlapRatio>=.75)
-    :false;
-  const accepted=titlePass&&artistPass&&!versionMismatch&&!durationMismatch&&score>=92;
+  const titlePass=exactTitle||titleSimilarity>=.85;
+  // Artist format/order does not matter: any verified overlap counts,
+  // but zero overlap is a hard veto against same-title different-artist.
+  const artistPass=wantedArtists.length?artistOverlap>=1:false;
+  const accepted=titlePass&&artistPass&&!versionMismatch&&!durationMismatch&&score>=80;
   return{score,titleSimilarity,exactTitle,titlePass,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
     artistOverlapRatio,matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
     durationDiff,durationMismatch,versionMismatch,wantedVersion,candidateVersion,artistPass,accepted};
