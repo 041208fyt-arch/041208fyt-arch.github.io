@@ -1485,20 +1485,12 @@ async function resolveMusicFreeMedia(track,signal){
       }
     }
     if(!media){
-      const srcId=(item.extra&&(item.extra.url_id||item.extra.id))||item.id;
-      const srcName=item.extra&&item.extra.source;
-      if(srcName==="netease"&&/^\d+$/.test(String(srcId||""))){
-        try{
-          const d=await workerGet("/netease-url?id="+srcId,{signal});
-          if(d&&d.url)media={url:d.url,source:d.source||"worker"};
-        }catch(e){}
-      }
-      if(!media){
-        try{
-          const d=await workerGet("/unblock?title="+encodeURIComponent(track.title||"")+"&artist="+encodeURIComponent(track.artist||"")+"&duration="+Math.round((track.durationMs||0)/1000),{signal,timeoutMs:9000});
-          if(d&&d.url)media={url:d.url,source:d.source||"worker"};
-        }catch(e){}
-      }
+      // The four-engine Worker resolver was already tried above. Do not repeat
+      // the same request after the plugin call; proceed to the distinct Kuwo fallback.
+      try{
+        const d=await workerGet("/unblock?title="+encodeURIComponent(track.title||"")+"&artist="+encodeURIComponent(track.artist||"")+"&duration="+Math.round((track.durationMs||0)/1000),{signal,timeoutMs:9000});
+        if(d&&d.url)media={url:d.url,source:d.source||"kuwo-worker"};
+      }catch(e){}
     }
     if(!media&&lastError)throw new Error("插件音源解析失败："+(lastError.message||"请检查插件兼容性"));
   }
