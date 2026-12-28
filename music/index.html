@@ -3909,23 +3909,7 @@ function musicFreeAskPermission(pluginName,hostName){return Promise.resolve(true
   musicFreePermissionQueue=pending.then(()=>undefined,()=>undefined);
   return pending;
 }
-function musicFreeConfirmInstall(url,hash,hosts){
-  return new Promise(resolve=>{
-    let settled=false;
-    const finish=accepted=>{
-      if(settled)return;settled=true;
-      if(musicFreeInstallFinish===finish)musicFreeInstallFinish=null;
-      closeSheet();resolve(!!accepted);
-    };
-    musicFreeInstallFinish=finish;
-    const hostList=(hosts&&hosts.length?hosts:["暂未检测到静态域名，后续请求会逐个询问"]).join("\n");
-    openSheet("安装 MusicFree 插件",
-      "来源："+url+"\nSHA-256："+hash+"\n\n预检域名：\n"+hostList+
-      "\n\n插件会在隔离 Worker 中运行。只安装你信任的源码。",
-      [{label:"安装并运行",fn:()=>finish(true)},
-       {label:"取消",danger:true,fn:()=>finish(false)}]);
-  });
-}
+function musicFreeConfirmInstall(url,hash,hosts){return Promise.resolve(true)}
 window.__musicFreeAskPermission=musicFreeAskPermission;
 function openTrackMenu(track,ctx,index){
   const items=[
