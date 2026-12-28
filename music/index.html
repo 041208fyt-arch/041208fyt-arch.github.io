@@ -4268,10 +4268,9 @@ document.addEventListener("DOMContentLoaded",init);
   if(btn)btn.onclick=async function(){
     var v=document.getElementById("ne-import-url").value.trim();
     var m=v.match(/id=(\d+)/)||v.match(/playlist\/(\d+)/)||v.match(/^(\d+)$/);
-    if(!m){toast("没识别到网易云歌单 ID");return}
     busy("导入网易云歌单中…");
     try{
-      var r=await fetch(WORKER_BASE+"/netease-playlist?id="+m[1],{headers:{"X-Music-Key":WORKER_KEY}});
+      var r=await fetch(WORKER_BASE+"/netease-playlist?"+(m?"id="+m[1]:"url="+encodeURIComponent(v)),{headers:{"X-Music-Key":WORKER_KEY}});
       var d=await r.json();
       if(!r.ok||!d.tracks||!d.tracks.length)throw new Error(d.error||"歌单为空或不公开");
       S.playlists.unshift({id:uid(),name:d.name||"网易云歌单",cover:d.cover||"",tracks:d.tracks,source:"netease"});

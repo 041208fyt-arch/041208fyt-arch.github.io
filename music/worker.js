@@ -827,7 +827,21 @@ async function handlePlaylist(origin, url) {
 
 
 async function handleNeteasePlaylist(origin, url) {
-  const id = url.searchParams.get("id") || "";
+  let id = url.searchParams.get("id") || "";
+  const link = url.searchParams.get("url") || "";
+  if (!/^\d+$/.test(id) && link) {
+    const m = link.match(/id=(\d+)/) || link.match(/playlist\/(\d+)/);
+    if (m) id = m[1];
+    else {
+      const short = link.match(/https?:\/\/163cn\.tv\/[A-Za-z0-9]+/);
+      if (short) {
+        const rr = await fetch(short[0], { redirect: "manual", headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(6000) }).catch(() => null);
+        const loc = rr ? (rr.headers.get("Location") || "") : "";
+        const mm = loc.match(/id=(\d+)/);
+        if (mm) id = mm[1];
+      }
+    }
+  }
   if (!/^\d+$/.test(id)) return errorResponse(origin, 400, "bad_id", "歌单 ID 不对");
   const r = await fetch("https://music.163.com/api/v6/playlist/detail?id=" + id, {
     headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }
