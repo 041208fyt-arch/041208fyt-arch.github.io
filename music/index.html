@@ -2504,8 +2504,6 @@ function updateMediaSession(){
     navigator.mediaSession.setActionHandler("pause",()=>pauseCurrent());
     navigator.mediaSession.setActionHandler("nexttrack",()=>nextTrack());
     navigator.mediaSession.setActionHandler("previoustrack",()=>prevTrack());
-    navigator.mediaSession.setActionHandler("seekto",d=>{
-      if(d.seekTime!=null)seekTo(d.seekTime)});
   }catch(e){}
 }
 
