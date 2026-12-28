@@ -1583,7 +1583,9 @@ function bindAudioEvents(el){
         });
         currentSwitchDiag=null;
       }
-      clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(true);preloadNextTrack();
+      clearPlaybackWatchdog();setTrackLoading(false);setPlayingUI(true);
+      // iOS Safari may ignore track actions registered before Now Playing starts.
+      registerMediaSessionTrackActions();preloadNextTrack();
     }
   });
   el.addEventListener("waiting",()=>{
@@ -2493,6 +2495,19 @@ setInterval(()=>{
   else if(sleepEndsAt)$("#sleep-label").textContent=Math.ceil((sleepEndsAt-Date.now())/60000)+"分";
 },500);
 
+function registerMediaSessionTrackActions(){
+  if(!("mediaSession" in navigator))return;
+  const ms=navigator.mediaSession;
+  // Register each action independently: one unsupported action must not block the rest.
+  const set=(action,handler)=>{try{ms.setActionHandler(action,handler)}catch(e){}};
+  // Explicitly remove seek actions; iOS otherwise may expose +/-10s controls.
+  set("seekbackward",null);
+  set("seekforward",null);
+  set("nexttrack",()=>{if(currentTrack)nextTrack()});
+  set("previoustrack",()=>{if(currentTrack)prevTrack()});
+  set("play",()=>resumeCurrent());
+  set("pause",()=>pauseCurrent());
+}
 function updateMediaSession(){
   if(!("mediaSession" in navigator)||!currentTrack)return;
   try{
@@ -2500,11 +2515,9 @@ function updateMediaSession(){
       title:currentTrack.title,artist:currentTrack.artist,album:queueFrom||"My Music",
       artwork:displayCover(currentTrack)?[{src:displayCover(currentTrack),sizes:"512x512"}]:[]});
     navigator.mediaSession.playbackState=playerState===1?"playing":"paused";
-    navigator.mediaSession.setActionHandler("play",()=>resumeCurrent());
-    navigator.mediaSession.setActionHandler("pause",()=>pauseCurrent());
-    navigator.mediaSession.setActionHandler("nexttrack",()=>nextTrack());
-    navigator.mediaSession.setActionHandler("previoustrack",()=>prevTrack());
   }catch(e){}
+  // Also register on metadata updates; playing event repeats this at the iOS-safe time.
+  registerMediaSessionTrackActions();
 }
 
 /* lyrics */
