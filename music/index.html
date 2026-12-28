@@ -2461,6 +2461,7 @@ async function resolveAhead(index,seq){
 }
 /* Resolve only the immediate next track, after the current track starts.
    This keeps the active song's lookup and first audio bytes highest priority. */
+let preResolvedNext=null;
 async function prematchNextNetease(){
   try{
     if(localStorage.getItem("mm-src-pri2")==="yt")return;
@@ -2478,6 +2479,10 @@ async function prematchNextNetease(){
     if(best){
       S.match[key]=S.match[key]||{candidates:[],idx:0};
       S.match[key].pluginChoice=best.item;save();
+      try{const fmt=await resolveMusicFreeMedia(best.item);
+        preResolvedNext={key,fmt,choice:best.item,at:Date.now()};
+        if(nextAudioEl&&fmt&&fmt.url){nextAudioEl.preload="auto";nextAudioEl.src=fmt.url;nextAudioEl.load()}
+      }catch(e){}
     }
   }catch(e){}
 }
@@ -2535,7 +2540,10 @@ async function playAt(index,{fromHistory=false}={}){
       choice=best?best.item:null;
     }
     if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
-    const fmt=await resolveMusicFreeMedia(choice,controller.signal);
+    let fmt=null;
+    if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&Date.now()-preResolvedNext.at<600000){
+      fmt=preResolvedNext.fmt;preResolvedNext=null;
+    }else fmt=await resolveMusicFreeMedia(choice,controller.signal);
     if(seq!==matchSeq||controller.signal.aborted)return;
     const key=trackKey(currentTrack);
     S.match[key]=S.match[key]||{candidates:[],idx:0};
