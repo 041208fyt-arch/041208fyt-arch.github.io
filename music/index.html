@@ -2923,19 +2923,11 @@ function updateLyricsTheme(track,cover){
   image.onerror=()=>{if(seq===lyricsThemeSeq)applyLyricsTheme(null)};
   image.src=cover;
 }
-function updateLyricPreview(idx){
-  const card=$("  if(!lyricsData||!["synced","word-synced"].includes(lyricsData.type)||!lyricsData.lines||!lyricsData.lines.length){card.classList.remove("on");return}
-  const cur=idx>=0?lyricsData.lines[idx]:null;
-  const next=lyricsData.lines[idx+1]||null;
-  card.querySelector(".lp-cur").textContent=cur?cur.text:(next?next.text:"");
-  card.querySelector(".lp-next").textContent=cur&&next?next.text:"";
-  card.classList.toggle("on",!!(cur||next));
-}
 let lyricsController=null;
 async function loadLyrics(track){
   if(lyricsController)lyricsController.abort();
   lyricsController=typeof AbortController==="function"?new AbortController():null;
-  const key=trackKey(track);lyricsForKey=key;lyricsData=null;lyricIdx=-1;updateLyricPreview(-1);
+  const key=trackKey(track);lyricsForKey=key;lyricsData=null;lyricIdx=-1;
   $("#lyrics-track-title").textContent=track.title||"—";
   $("#lyrics-track-artist").textContent=track.artist||"—";
   $("#lyrics-body").innerHTML='<div class="lyrics-loading-state" role="status" aria-live="polite"><div class="lyrics-note-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M12 23V7l15-3v16"/><circle cx="8" cy="24" r="4"/><circle cx="23" cy="21" r="4"/></svg></div><div>正在寻找歌词</div><div class="lyrics-loading-caption">正在匹配这首歌的同步歌词</div></div>';
@@ -2964,7 +2956,7 @@ async function loadLyrics(track){
       $$("#lyrics-body .lyric-line").forEach(el=>el.onclick=()=>seekTo(+el.dataset.t));
     }else{
       $("#lyrics-body").innerHTML='<div class="lyric-plain">'+esc(d.text)+'</div>';
-      const pc=$("    }
+    }
     syncLyric(curTime(),true);
   }catch(error){
     console.error("[My Music] 歌词渲染失败：",error);
@@ -3005,7 +2997,7 @@ function syncLyric(cur,force=false){
     return;
   }
   lyricIdx=idx;
-  updateLyricPreview(idx);
+  
   const lines=$$("#lyrics-body .lyric-line");
   lines.forEach((el,i)=>{
     const state=i===idx?"cur":i<idx?"past":"future";
@@ -4025,7 +4017,7 @@ function init(){
   $("#seek").addEventListener("change",e=>{seeking=false;
     const dur=durTime();
     if(dur)seekTo(e.target.value/1000*dur)});
-  const lp=$("  $("#tool-lyrics").onclick=()=>{
+  $("#tool-lyrics").onclick=()=>{
     $("#panel-queue").classList.remove("on");
     const panel=$("#panel-lyrics"),opening=!panel.classList.contains("on");
     panel.classList.toggle("on",opening);
