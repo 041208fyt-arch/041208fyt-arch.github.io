@@ -1370,10 +1370,14 @@ function musicArtistSimilarity(a,b){
   if(!a||!b)return 0;
   if(a===b)return 1;
   const shorter=a.length<=b.length?a:b,longer=a.length>b.length?a:b;
-  if(longer.includes(shorter)&&/^\p{Script=Han}+$/u.test(shorter)&&shorter.length>=2)return .96;
-  if(shorter.length>=4&&longer.includes(shorter)&&shorter.length/longer.length>=.6)return .94;
-  if(Math.min(a.length,b.length)<4)return 0;
-  return musicLevenshteinSimilarity(a,b);
+  if(shorter.length>=4&&longer.includes(shorter)&&shorter.length/longer.length>=.82)return .94;
+  if(longer.includes(shorter)&&/^\p{Script=Han}+$/u.test(shorter)&&shorter.length>=2){
+    const remainder=longer.replace(shorter,"");
+    if(/^[a-z]+$/u.test(remainder)&&remainder.length>=2)return .93;
+  }
+  if(Math.min(a.length,b.length)<5)return 0;
+  const similarity=musicLevenshteinSimilarity(a,b);
+  return similarity>=.92?similarity:0;
 }
 function matchMusicArtists(wantedArtists,candidateArtists){
   const pairs=[];
@@ -1428,8 +1432,8 @@ function scoreMusicFreeCandidate(wanted,candidate){
     titleSimilarity>=.84?67:titleSimilarity>=.76?47:titleSimilarity>=.68?28:0;
   if(primaryArtistSimilarity>=.96)score+=58;
   else if(primaryArtistSimilarity>=.88)score+=50;
-  else if(primaryArtistSimilarity>=.8)score+=42;
-  else if(primaryArtistSimilarity>=.82)score+=32;
+  else if(primaryArtistSimilarity>=.82)score+=42;
+  else if(primaryArtistSimilarity>=.72)score+=18;
   score+=secondaryMatches*14;
   if(artistOverlap>0&&artistOverlapRatio>=.5)score+=9;
   if(wantedArtists.length>1&&artistOverlap===wantedArtists.length)score+=7;
@@ -1454,12 +1458,13 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const titlePass=exactTitle||titleSimilarity>=.92;
   // No source artist metadata means the identity cannot be verified safely.
   // Keep those results visible to manual selection, but never auto-play them.
-  const artistPass=wantedArtists.length
-    ?(primaryArtistMatch||artistOverlapRatio>=.75)
-    :false;
-  const accepted=titlePass&&artistPass&&!versionMismatch&&!durationMismatch&&score>=92;
+  const candidateHasArtist=candidateArtists.length>0;
+  const artistPass=wantedArtists.length>0&&primaryArtistMatch;
+  const titlePass=exactTitle||titleSimilarity>=.96;
+  const accepted=titlePass&&artistPass&&!versionMismatch&&!durationMismatch&&score>=150;
   return{score,titleSimilarity,exactTitle,titlePass,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
-    artistOverlapRatio,matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
+    artistOverlapRatio,candidateHasArtist,
+    matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
     durationDiff,durationMismatch,versionMismatch,wantedVersion,candidateVersion,artistPass,accepted};
 }
 function rankMusicFreeCandidates(wanted,items,record){
@@ -1469,6 +1474,15 @@ function rankMusicFreeCandidates(wanted,items,record){
 }
 function bestMusicFreeCandidate(wanted,items,record){
   return rankMusicFreeCandidates(wanted,items,record).find(entry=>entry.match.accepted)||null;
+}
+function isRelevantMusicFreeCandidate(match){
+  if(!match)return false;
+  if(match.accepted)return true;
+  if(match.exactTitle){
+    return match.artistOverlap>0||
+      (!match.candidateHasArtist&&match.durationDiff!==null&&match.durationDiff<=12);
+  }
+  return match.titleSimilarity>=.78&&match.primaryArtistMatch;
 }
 
 function musicFreePageIsEnd(root,outer){
@@ -1499,15 +1513,13 @@ function musicFreeSearchQueries(track){
     .replace(/\s*[\[(（【](?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)[\])）】]\s*/ig,"")
     .replace(/\s*[-–—]\s*(?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)\s*$/ig,"")
     .replace(/\s+/g," ").trim();
-  const rawArtist=String(track&&track.artist||"").trim();
-  const artistParts=splitMusicArtistDisplay(rawArtist)
+  const artistParts=splitMusicArtistDisplay(track&&track.artist)
     .filter(name=>!/^(?:unknownartist|unknownsinger|未知歌手|未知艺术家|佚名)$/i.test(normalizeMusicMatchText(name)));
   const artist=artistParts.join(" ").trim();
   const primaryArtist=artistParts[0]||"";
   const variants=[
     (title+" "+artist).trim(),
     title,
-    (artist+" "+title).trim(),
     (title+" "+primaryArtist).trim()
   ];
   const seen=new Set(),queries=[];
@@ -1515,14 +1527,17 @@ function musicFreeSearchQueries(track){
     const key=normalizeMusicMatchText(query);
     if(query&&key&&!seen.has(key)){seen.add(key);queries.push(query)}
   }
-  return queries.slice(0,4);
+  return queries.slice(0,3);
 }
 async function searchMusicFreeCandidates(track,record,{signal=null,onProgress=null,maxPages=3}={}){
   const queries=musicFreeSearchQueries(track);
-  const limit=Math.max(1,Math.min(5,Math.floor(Number(maxPages)||3)));
+  const limit=Math.max(1,Math.min(3,Math.floor(Number(maxPages)||3)));
   const results=new Map(),errors=[];
   let pagesFetched=0;
   const states=queries.map(query=>({query,nextPage:1,isEnd:false,done:false}));
+  const rankCurrent=()=>rankMusicFreeCandidates(track,[...results.values()],record);
+  const strongMatch=ranked=>ranked.find(entry=>entry.match.accepted&&
+    entry.match.exactTitle&&entry.match.primaryArtistMatch&&entry.match.score>=150);
   const runPage=async state=>{
     if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
     const page=state.nextPage;
@@ -1542,7 +1557,9 @@ async function searchMusicFreeCandidates(track,record,{signal=null,onProgress=nu
       });
       state.nextPage=page+1;state.isEnd=parsed.isEnd;
       state.done=parsed.isEnd||page>=limit||!parsed.items.length;
-      if(typeof onProgress==="function")onProgress({pagesFetched,candidateCount:results.size,query:state.query,page});
+      if(typeof onProgress==="function")onProgress({
+        pagesFetched,candidateCount:results.size,query:state.query,page
+      });
     }catch(error){
       if(signal&&signal.aborted)throw error;
       errors.push({query,page,message:String(error&&error.message||error).slice(0,120)});
@@ -1550,17 +1567,25 @@ async function searchMusicFreeCandidates(track,record,{signal=null,onProgress=nu
     }
   };
 
-  // Run title+artist, title-only, and reversed-word-order queries in parallel.
-  await Promise.all(states.map(runPage));
-  let ranked=rankMusicFreeCandidates(track,[...results.values()],record);
-  const strongMatch=()=>ranked.find(entry=>entry.match.accepted&&entry.match.exactTitle&&
-    entry.match.primaryArtistMatch&&entry.match.score>=150);
-  let pageRound=1;
-  while(!strongMatch()&&pageRound<limit&&states.some(state=>!state.done)){
-    await Promise.all(states.filter(state=>!state.done).map(runPage));
-    pageRound++;
-    ranked=rankMusicFreeCandidates(track,[...results.values()],record);
+  // MusicFree plugins may keep mutable request state. Serialize calls to avoid
+  // cross-query result contamination from simultaneous search() invocations.
+  let ranked=[];
+  for(const state of states){
+    await runPage(state);
+    ranked=rankCurrent();
+    if(strongMatch(ranked))break;
   }
+  let pageRound=1;
+  while(!strongMatch(ranked)&&pageRound<limit&&states.some(state=>!state.done)){
+    for(const state of states){
+      if(state.done)continue;
+      await runPage(state);
+      ranked=rankCurrent();
+      if(strongMatch(ranked))break;
+    }
+    pageRound++;
+  }
+  ranked=rankCurrent();
   return{ranked,items:[...results.values()],queries,pagesFetched,candidateCount:results.size,errors};
 }
 
@@ -2867,16 +2892,26 @@ async function changeVersion(){
   try{
     const found=await searchMusicFreeCandidates(requestedTrack,rec,{maxPages:3});
     if(requestSeq!==matchSeq||!currentTrack||trackKey(currentTrack)!==key)return;
-    const ranked=found.ranked.slice(0,30);
+    const relevant=found.ranked.filter(entry=>isRelevantMusicFreeCandidate(entry.match));
+    const ranked=relevant.slice(0,15);
     if(!ranked.length){
-      toast("已搜索 "+found.queries.length+" 组关键词、"+found.pagesFetched+
-        " 页，但插件没有返回可用候选。"+(found.errors.length?" 部分请求失败："+found.errors[0].message:""),6000);
+      const detail=found.errors.length?" 部分请求失败："+found.errors[0].message:"";
+      toast("检索了 "+found.queries.length+" 组关键词、"+found.pagesFetched+
+        " 次结果页请求，返回 "+found.candidateCount+
+        " 首，但没有找到歌名和歌手足够相关的候选。"+detail,6500);
+      const cache=S.match[key]||(S.match[key]={candidates:[],idx:0});
+      cache.matchDiagnostics={queries:found.queries,pagesFetched:found.pagesFetched,
+        candidateCount:found.candidateCount,errors:found.errors,
+        top:found.ranked.slice(0,8).map(entry=>({title:entry.item.title,artist:entry.item.artist,
+          score:entry.match.score,titleSimilarity:entry.match.titleSimilarity,
+          primaryArtistMatch:entry.match.primaryArtistMatch}))};
+      save();
       return;
     }
     const current=(S.match[key]||{}).pluginChoice;
     const acceptedCount=found.ranked.filter(entry=>entry.match.accepted).length;
-    const subtitle="检索 "+found.queries.length+" 组关键词 / "+found.pagesFetched+
-      " 次结果页请求 · "+found.candidateCount+" 个候选 · "+acceptedCount+" 个自动高置信；其余可手动核对";
+    const subtitle="相关候选 "+relevant.length+" 首（共检查 "+found.candidateCount+
+      " 首） · "+acceptedCount+" 首达到自动匹配标准";
     openSheet("选择网易云版本",subtitle,
       ranked.map(entry=>{
         const item=entry.item,match=entry.match;
