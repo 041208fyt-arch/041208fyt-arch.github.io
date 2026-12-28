@@ -2708,32 +2708,51 @@ async function changeVersion(){
   const rec=getNetEasePlugin();
   if(!rec){toast("网易云插件未启用");return}
   const key=trackKey(currentTrack);
-  busy("搜索网易云版本…");
+  busy("多路搜索网易云版本…");
   try{
-    const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:15000});
-    const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const ranked=rankMusicFreeCandidates(currentTrack,items.slice(0,20),rec);
-    const mapped=ranked.filter(entry=>entry.match.accepted).map(entry=>entry.item);
-    if(!mapped.length){toast("没有找到歌名和主歌手都足够一致的版本",4200);return}
+    const found=await searchMusicFreeCandidates(currentTrack,rec,{maxPages:3});
+    const ranked=found.ranked.slice(0,30);
+    if(!ranked.length){
+      toast("已搜索 "+found.queries.length+" 组关键词、"+found.pagesFetched+
+        " 页，但插件没有返回可用候选。"+(found.errors.length?" 部分请求失败："+found.errors[0].message:""),6000);
+      return;
+    }
     const current=(S.match[key]||{}).pluginChoice;
-    openSheet("选择网易云版本",currentTrack.title+" · "+(currentTrack.artist||""),
-      mapped.map(item=>({
-        label:(current&&String(current.id)===String(item.id)?"● ":"○ ")+
-          item.artist+" — "+String(item.title||"").slice(0,45),
-        fn:async()=>{
-          busy("网易云版本加载中…");
-          try{
-            const fmt=await resolveMusicFreeMedia(item);
-            S.match[key]=S.match[key]||{candidates:[],idx:0};
-            S.match[key].pluginChoice=item;save();
-            currentProviderId=item.providerId;currentVideoId=item.uri||item.id;
-            startAudio(fmt,currentVideoId,0);toast("已切换网易云版本");
-          }catch(error){toast("网易云版本播放失败："+(error.message||""))}
-          finally{busy(null)}
-        }
-      })));
-  }catch(error){toast("网易云版本搜索失败："+(error.message||""))}
+    const acceptedCount=found.ranked.filter(entry=>entry.match.accepted).length;
+    const subtitle="检索 "+found.queries.length+" 组关键词 / "+found.pagesFetched+
+      " 页 · "+found.candidateCount+" 个候选 · "+acceptedCount+" 个自动高置信；其余可手动核对";
+    openSheet("选择网易云版本",subtitle,
+      ranked.map(entry=>{
+        const item=entry.item,match=entry.match;
+        const isCurrent=current&&current.pluginPlatform===item.pluginPlatform&&String(current.id)===String(item.id);
+        const status=match.accepted?"✓ 推荐":"· 手动确认";
+        const source=(item.pluginItem&&item.pluginItem.extra&&item.pluginItem.extra.source)||
+          (item.pluginItem&&item.pluginItem.source)||"";
+        return{
+          label:(isCurrent?"● ":"○ ")+status+" · "+item.title+" — "+(item.artist||"未知歌手")+
+            " · "+match.score+(source?" · "+source:""),
+          fn:async()=>{
+            busy("网易云版本加载中…");
+            try{
+              const fmt=await resolveMusicFreeMedia(item);
+              S.match[key]=S.match[key]||{candidates:[],idx:0};
+              S.match[key].pluginChoice=item;
+              S.match[key].pluginChoiceManual=true;
+              S.match[key].matchDiagnostics={
+                manualSelected:true,selectedTitle:item.title,selectedArtist:item.artist,
+                score:match.score,titleSimilarity:match.titleSimilarity,
+                artistOverlap:match.artistOverlap,queries:found.queries,
+                pagesFetched:found.pagesFetched,candidateCount:found.candidateCount
+              };
+              save();
+              currentProviderId=item.providerId;currentVideoId=item.uri||item.id;
+              startAudio(fmt,currentVideoId,0);toast("已采用你手动选择的网易云版本");
+            }catch(error){toast("网易云版本播放失败："+(error.message||""))}
+            finally{busy(null)}
+          }
+        };
+      }));
+  }catch(error){toast("网易云版本搜索失败："+(error.message||""),5000)}
   finally{busy(null)}
 }
 /* Album art priority: iTunes -> Deezer -> Spotify cover -> YT thumb.
