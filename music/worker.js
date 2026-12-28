@@ -915,12 +915,16 @@ async function handleNeteaseUrl(origin, url) {
   ];
   const winner = await new Promise(resolve => {
     let pending = engines.length;
-    engines.forEach(engine => engine.run().then(value => {
-      if (value) resolve({ url: value, source: engine.source });
-      else if (--pending === 0) resolve(null);
-    }, () => {
-      if (--pending === 0) resolve(null);
-    }));
+    const done = () => { if (--pending === 0) resolve(null); };
+    engines.forEach(engine => engine.run().then(async value => {
+      if (!value) return done();
+      try {
+        const h = await fetch(value, { method: "HEAD", signal: AbortSignal.timeout(4000) });
+        const size = Number(h.headers.get("Content-Length")) || 0;
+        if (size && size < 1200000) return done();
+      } catch (e) {}
+      resolve({ url: value, source: engine.source });
+    }, done));
   });
   if (winner) return jsonResponse(origin, 200, { ok: true, url: winner.url, source: winner.source });
   return errorResponse(origin, 404, "no_url", "所有引擎都拿不到播放链接");
