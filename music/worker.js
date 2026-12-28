@@ -874,41 +874,57 @@ async function handleProxy(origin, url, request) {
 async function handleNeteaseUrl(origin, url) {
   const id = url.searchParams.get("id") || "";
   if (!/^\d+$/.test(id)) return errorResponse(origin, 400, "bad_id", "歌曲 ID 不对");
+  // Keep the four upstreams racing in parallel; report which one returned first.
   const engines = [
-    async () => {
-      const r = await fetch("https://music.163.com/song/media/outer/url?id=" + id + ".mp3",
-        { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }, redirect: "manual", signal: AbortSignal.timeout(4000) });
-      const loc = r.headers.get("Location") || "";
-      return loc.includes(".mp3") && !loc.includes("404") ? loc : null;
+    {
+      source: "netease-outer",
+      run: async () => {
+        const r = await fetch("https://music.163.com/song/media/outer/url?id=" + id + ".mp3",
+          { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }, redirect: "manual", signal: AbortSignal.timeout(4000) });
+        const loc = r.headers.get("Location") || "";
+        return loc.includes(".mp3") && !loc.includes("404") ? loc : null;
+      }
     },
-    async () => {
-      const r = await fetch("https://music-api.gdstudio.xyz/api.php?types=url&id=" + id + "&source=netease",
-        { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(6000) });
-      const d = await r.json().catch(() => null);
-      return d && d.url ? d.url : null;
+    {
+      source: "gdstudio",
+      run: async () => {
+        const r = await fetch("https://music-api.gdstudio.xyz/api.php?types=url&id=" + id + "&source=netease",
+          { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(6000) });
+        const d = await r.json().catch(() => null);
+        return d && d.url ? d.url : null;
+      }
     },
-    async () => {
-      const r = await fetch("https://api.injahow.cn/meting/?server=netease&type=url&id=" + id,
-        { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
-      const loc = r.headers.get("Location") || "";
-      return loc.includes(".mp3") ? loc : null;
+    {
+      source: "injahow",
+      run: async () => {
+        const r = await fetch("https://api.injahow.cn/meting/?server=netease&type=url&id=" + id,
+          { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
+        const loc = r.headers.get("Location") || "";
+        return loc.includes(".mp3") ? loc : null;
+      }
     },
-    async () => {
-      const r = await fetch("https://api.qijieya.cn/meting/?server=netease&type=url&id=" + id,
-        { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
-      const loc = r.headers.get("Location") || "";
-      return loc.includes(".mp3") ? loc : null;
+    {
+      source: "qijieya",
+      run: async () => {
+        const r = await fetch("https://api.qijieya.cn/meting/?server=netease&type=url&id=" + id,
+          { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
+        const loc = r.headers.get("Location") || "";
+        return loc.includes(".mp3") ? loc : null;
+      }
     }
   ];
   const winner = await new Promise(resolve => {
     let pending = engines.length;
-    engines.forEach(fn => fn().then(v => { if (v) resolve(v); else if (--pending === 0) resolve(null); },
-      () => { if (--pending === 0) resolve(null); }));
+    engines.forEach(engine => engine.run().then(value => {
+      if (value) resolve({ url: value, source: engine.source });
+      else if (--pending === 0) resolve(null);
+    }, () => {
+      if (--pending === 0) resolve(null);
+    }));
   });
-  if (winner) return jsonResponse(origin, 200, { ok: true, url: winner });
+  if (winner) return jsonResponse(origin, 200, { ok: true, url: winner.url, source: winner.source });
   return errorResponse(origin, 404, "no_url", "所有引擎都拿不到播放链接");
 }
-
 async function handleUnblock(origin, url) {
   const title = url.searchParams.get("title") || "";
   const artist = url.searchParams.get("artist") || "";
