@@ -1381,6 +1381,80 @@ function bestMusicFreeCandidate(wanted,items,record){
   return rankMusicFreeCandidates(wanted,items,record).find(entry=>entry.match.accepted)||null;
 }
 
+function unwrapMusicFreeSearchPage(result){
+  if(Array.isArray(result))return{items:result,isEnd:true};
+  const roots=[result,result&&result.data,result&&result.result,result&&result.data&&result.data.data];
+  for(const root of roots){
+    if(Array.isArray(root))return{items:root,isEnd:result&&result.isEnd!==false};
+    if(!root||typeof root!=="object")continue;
+    for(const key of ["data","results","items","songs","songList","musicList","list","records"]){
+      if(Array.isArray(root[key]))return{items:root[key],isEnd:typeof root.isEnd==="boolean"?root.isEnd:
+        (typeof result?.isEnd==="boolean"?result.isEnd:true)};
+    }
+  }
+  return{items:[],isEnd:true};
+}
+function musicFreeSearchQueries(track){
+  const title=String(track&&track.title||"")
+    .replace(/\s*\[(?:网易|酷我|Audius|B站|哔哩哔哩)\]\s*$/i,"").trim();
+  const artist=String(track&&track.artist||"").trim();
+  const artists=splitMusicMatchArtists(artist);
+  const variants=[(title+" "+artist).trim(),title,(title+" "+(artists[0]||"")).trim()];
+  const seen=new Set(),queries=[];
+  for(const query of variants){
+    const key=normalizeMusicMatchText(query);
+    if(query&&key&&!seen.has(key)){seen.add(key);queries.push(query)}
+  }
+  return queries.slice(0,3);
+}
+async function searchMusicFreeCandidates(track,record,{signal=null,onProgress=null,maxPages=3}={}){
+  const queries=musicFreeSearchQueries(track);
+  const results=new Map(),errors=[];
+  let pagesFetched=0;
+  const states=queries.map(query=>({query,nextPage:1,isEnd:false,done:false}));
+  const runPage=async state=>{
+    if(signal&&signal.aborted)throw new DOMException("Aborted","AbortError");
+    const page=state.nextPage;
+    try{
+      const response=await MusicFreePluginRuntime.call(record.platform,"search",
+        [state.query,page,"music"],{signal,timeoutMs:16000});
+      const parsed=unwrapMusicFreeSearchPage(response);
+      pagesFetched++;
+      parsed.items.forEach(item=>{
+        if(!item||typeof item!=="object")return;
+        const id=String(item.id||item.mid||item.musicId||item.music_id||item.songId||
+          item.song_id||item.songmid||item.rid||item.hash||item.url_id||item.urlId||"");
+        const title=String(item.title||item.name||item.songName||item.song_name||item.trackName||item.musicName||"");
+        if(!id||!title)return;
+        const source=item.extra&&item.extra.source||item.source||"";
+        const key=record.platform+"|"+source+"|"+id;
+        if(!results.has(key))results.set(key,item);
+      });
+      state.nextPage=page+1;state.isEnd=parsed.isEnd;
+      state.done=parsed.isEnd||page>=maxPages||!parsed.items.length;
+      if(typeof onProgress==="function")onProgress({pagesFetched,candidateCount:results.size,query:state.query,page});
+    }catch(error){
+      if(signal&&signal.aborted)throw error;
+      errors.push({query,page,message:String(error&&error.message||error).slice(0,120)});
+      state.done=true;
+    }
+  };
+
+  // Run the combined query and title-only query together. The former is precise;
+  // the latter catches sources that tokenize "title artist" poorly.
+  await Promise.all(states.map(runPage));
+  let ranked=rankMusicFreeCandidates(track,[...results.values()],record);
+  const strongMatch=()=>ranked.find(entry=>entry.match.accepted&&entry.match.exactTitle&&
+    entry.match.artistOverlap>0&&entry.match.score>=150);
+  let pageRound=1;
+  while(!strongMatch()&&pageRound<maxPages&&states.some(state=>!state.done)){
+    await Promise.all(states.filter(state=>!state.done).map(runPage));
+    pageRound++;
+    ranked=rankMusicFreeCandidates(track,[...results.values()],record);
+  }
+  return{ranked,items:[...results.values()],queries,pagesFetched,candidateCount:results.size,errors};
+}
+
 function registerMusicFreeProvider(record){
   if(!record||!record.platform)return;
   MusicFreePluginRuntime.register(record);
