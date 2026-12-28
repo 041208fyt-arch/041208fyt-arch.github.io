@@ -2548,20 +2548,31 @@ async function playAt(index,{fromHistory=false}={}){
     if(!choice&&String(currentTrack.providerId||"")==="musicfree:"+rec.platform&&
        currentTrack.pluginPlatform===rec.platform)choice=currentTrack;
 
+    let rankedChoices=[];
     if(!choice){
       const query=(currentTrack.title||"")+" "+(currentTrack.artist||"");
       const result=await MusicFreePluginRuntime.call(rec.platform,"search",
         [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
       if(seq!==matchSeq||controller.signal.aborted)return;
       const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-      const best=bestMusicFreeCandidate(currentTrack,items.slice(0,20),rec);
-      choice=best?best.item:null;
+      rankedChoices=rankMusicFreeCandidates(currentTrack,items.slice(0,20),rec)
+        .filter(entry=>entry.match.accepted).map(entry=>entry.item);
+      choice=rankedChoices[0]||null;
     }
     if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
     let fmt=null;
     if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&Date.now()-preResolvedNext.at<600000){
       fmt=preResolvedNext.fmt;preResolvedNext=null;
-    }else fmt=await resolveMusicFreeMedia(choice,controller.signal);
+    }else{
+      // First candidate may be copyright-blocked/VIP-only: try next ranked ones.
+      const attempts=[choice,...rankedChoices.filter(item=>item!==choice)].slice(0,4);
+      let lastError=null;
+      for(const attempt of attempts){
+        try{fmt=await resolveMusicFreeMedia(attempt,controller.signal);choice=attempt;break}
+        catch(e){lastError=e;if(seq!==matchSeq||controller.signal.aborted)return}
+      }
+      if(!fmt)throw lastError||new Error("网易云播放链接解析失败");
+    }
     if(seq!==matchSeq||controller.signal.aborted)return;
     const key=trackKey(currentTrack);
     S.match[key]=S.match[key]||{candidates:[],idx:0};
