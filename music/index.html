@@ -1322,6 +1322,7 @@ function normalizeMusicMatchTitle(value){
     .replace(/\s*[\[(（【](?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)[\])）】]\s*/ig,"")
     .replace(/\s*\((?:feat(?:uring)?|ft|with)\.?\s*[^)]*\)/ig,"")
     .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s*.+$/ig,"")
+    .replace(/\s*[-–—]\s*(?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)\s*$/ig,"")
     .replace(/\s+/g," ").trim());
 }
 function splitMusicMatchArtists(value){
@@ -1379,7 +1380,7 @@ function matchMusicArtists(wantedArtists,candidateArtists){
   wantedArtists.forEach((wanted,index)=>{
     candidateArtists.forEach(candidate=>{
       const similarity=musicArtistSimilarity(wanted,candidate);
-      if(similarity>=.72)pairs.push({wanted,candidate,index,similarity});
+      if(similarity>=.82)pairs.push({wanted,candidate,index,similarity});
     });
   });
   pairs.sort((a,b)=>b.similarity-a.similarity);
@@ -1418,7 +1419,7 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const artistMatches=matchMusicArtists(wantedArtists,candidateArtists);
   const primaryArtistSimilarity=wantedArtists.length
     ?Math.max(0,...candidateArtists.map(name=>musicArtistSimilarity(wantedArtists[0],name))):0;
-  const primaryArtistMatch=primaryArtistSimilarity>=.72;
+  const primaryArtistMatch=primaryArtistSimilarity>=.82;
   const artistOverlap=artistMatches.length;
   const artistOverlapRatio=wantedArtists.length?artistOverlap/wantedArtists.length:0;
   const secondaryMatches=artistMatches.filter(match=>match.index!==0).length;
@@ -1428,7 +1429,7 @@ function scoreMusicFreeCandidate(wanted,candidate){
   if(primaryArtistSimilarity>=.96)score+=58;
   else if(primaryArtistSimilarity>=.88)score+=50;
   else if(primaryArtistSimilarity>=.8)score+=42;
-  else if(primaryArtistSimilarity>=.72)score+=32;
+  else if(primaryArtistSimilarity>=.82)score+=32;
   score+=secondaryMatches*14;
   if(artistOverlap>0&&artistOverlapRatio>=.5)score+=9;
   if(wantedArtists.length>1&&artistOverlap===wantedArtists.length)score+=7;
@@ -1437,10 +1438,12 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const wantedDuration=Number(wanted&&wanted.durationMs)||0;
   const candidateDuration=Number(candidate&&candidate.durationMs)||0;
   const durationDiff=wantedDuration&&candidateDuration?Math.abs(wantedDuration-candidateDuration)/1000:null;
+  const durationMismatch=durationDiff!==null&&durationDiff>45;
   if(durationDiff!==null){
     if(durationDiff<=3)score+=14;
     else if(durationDiff<=8)score+=9;
     else if(durationDiff<=15)score+=3;
+    else if(durationMismatch)score-=30;
     else if(durationDiff>35)score-=10;
   }
   const wantedVersion=musicFreeVersionFlags(wanted);
@@ -1448,16 +1451,16 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const versionMismatch=wantedVersion.join("|")!==candidateVersion.join("|");
   if(versionMismatch)score-=42;
 
-  const titlePass=titleSimilarity>=.82;
+  const titlePass=titleSimilarity>=.88;
   // No source artist metadata means the identity cannot be verified safely.
   // Keep those results visible to manual selection, but never auto-play them.
   const artistPass=wantedArtists.length
     ?(primaryArtistMatch||artistOverlapRatio>=.75)
     :false;
-  const accepted=titlePass&&artistPass&&!versionMismatch&&score>=92;
-  return{score,titleSimilarity,exactTitle,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
+  const accepted=titlePass&&artistPass&&!versionMismatch&&!durationMismatch&&score>=92;
+  return{score,titleSimilarity,exactTitle,titlePass,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
     artistOverlapRatio,matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
-    durationDiff,versionMismatch,wantedVersion,candidateVersion,artistPass,accepted};
+    durationDiff,durationMismatch,versionMismatch,wantedVersion,candidateVersion,artistPass,accepted};
 }
 function rankMusicFreeCandidates(wanted,items,record){
   const mapped=(Array.isArray(items)?items:[]).map(raw=>mapMusicFreeItem(raw,record)).filter(Boolean);
@@ -1492,7 +1495,10 @@ function unwrapMusicFreeSearchPage(result){
 }
 function musicFreeSearchQueries(track){
   const title=String(track&&track.title||"")
-    .replace(/\s*\[(?:网易|酷我|Audius|B站|哔哩哔哩)\]\s*$/i,"").trim();
+    .replace(/\s*\[(?:网易|酷我|Audius|B站|哔哩哔哩|NetEase|Kuwo)\]\s*$/i,"")
+    .replace(/\s*[\[(（【](?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)[\])）】]\s*/ig,"")
+    .replace(/\s*[-–—]\s*(?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)\s*$/ig,"")
+    .replace(/\s+/g," ").trim();
   const rawArtist=String(track&&track.artist||"").trim();
   const artistParts=splitMusicArtistDisplay(rawArtist)
     .filter(name=>!/^(?:unknownartist|unknownsinger|未知歌手|未知艺术家|佚名)$/i.test(normalizeMusicMatchText(name)));
