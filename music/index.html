@@ -2506,14 +2506,6 @@ function updateMediaSession(){
     navigator.mediaSession.setActionHandler("previoustrack",()=>prevTrack());
     navigator.mediaSession.setActionHandler("seekto",d=>{
       if(d.seekTime!=null)seekTo(d.seekTime)});
-    navigator.mediaSession.setActionHandler("seekbackward",d=>
-      seekTo(Math.max(0,curTime()-(d.seekOffset||10))));
-    navigator.mediaSession.setActionHandler("seekforward",d=>
-      seekTo(curTime()+(d.seekOffset||10)));
-    const dur=durTime();
-    if(dur&&navigator.mediaSession.setPositionState)
-      navigator.mediaSession.setPositionState(
-        {duration:dur,position:Math.min(curTime(),dur),playbackRate:1});
   }catch(e){}
 }
 
