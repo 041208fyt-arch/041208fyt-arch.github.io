@@ -2593,34 +2593,50 @@ async function playAt(index,{fromHistory=false}={}){
     return;
   }
   try{
-    let choice=null;
-    const cacheEntry=S.match[trackKey(currentTrack)];
-    const saved=cacheEntry&&cacheEntry.pluginChoice;
-    if(saved&&saved.pluginPlatform===rec.platform&&scoreMusicFreeCandidate(currentTrack,saved).accepted){
-      choice=saved;
+    let choice=null,manualChoice=false;
+    const matchKey=trackKey(currentTrack);
+    const cacheEntry=S.match[matchKey]||(S.match[matchKey]={candidates:[],idx:0});
+    const saved=cacheEntry.pluginChoice;
+    if(saved&&saved.pluginPlatform===rec.platform&&
+       (cacheEntry.pluginChoiceManual===true||scoreMusicFreeCandidate(currentTrack,saved).accepted)){
+      choice=saved;manualChoice=cacheEntry.pluginChoiceManual===true;
     }else if(saved){
-      // Drop previously cached weak matches (including title-only false positives).
-      delete cacheEntry.pluginChoice;save();
+      // Re-score only automatic cache entries; explicit user selections are trusted.
+      delete cacheEntry.pluginChoice;delete cacheEntry.pluginChoiceManual;save();
     }
     // A track selected directly from this MusicFree provider is an explicit user choice.
     if(!choice&&String(currentTrack.providerId||"")==="musicfree:"+rec.platform&&
-       currentTrack.pluginPlatform===rec.platform)choice=currentTrack;
+       currentTrack.pluginPlatform===rec.platform){choice=currentTrack;manualChoice=true}
 
     if(!choice){
-      const query=(currentTrack.title||"")+" "+(currentTrack.artist||"");
-      const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-        [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
+      setTrackLoading(true,"正在多路搜索并核对网易云版本…");
+      const found=await searchMusicFreeCandidates(currentTrack,rec,{
+        signal:controller.signal,maxPages:3,
+        onProgress:progress=>setTrackLoading(true,
+          "网易云检索第 "+progress.pagesFetched+" 页 · 已找到 "+progress.candidateCount+" 个候选…")
+      });
       if(seq!==matchSeq||controller.signal.aborted)return;
-      const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-      const best=bestMusicFreeCandidate(currentTrack,items.slice(0,20),rec);
-      choice=best?best.item:null;
+      cacheEntry.matchDiagnostics={
+        queries:found.queries,pagesFetched:found.pagesFetched,candidateCount:found.candidateCount,
+        errors:found.errors,
+        top:found.ranked.slice(0,8).map(entry=>({title:entry.item.title,artist:entry.item.artist,
+          score:entry.match.score,accepted:entry.match.accepted,
+          titleSimilarity:entry.match.titleSimilarity,artistOverlap:entry.match.artistOverlap}))
+      };
+      const best=found.ranked.find(entry=>entry.match.accepted);
+      choice=best?best.item:null;manualChoice=false;
+      if(!choice){
+        save();
+        throw new Error("已搜索 "+found.queries.length+" 组关键词、"+found.pagesFetched+
+          " 页，返回 "+found.candidateCount+" 个候选，但没有达到自动匹配置信度；可用「换一个网易云版本」查看并手动选择。");
+      }
     }
-    if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
     const fmt=await resolveMusicFreeMedia(choice,controller.signal);
     if(seq!==matchSeq||controller.signal.aborted)return;
     const key=trackKey(currentTrack);
-    S.match[key]=S.match[key]||{candidates:[],idx:0};
-    S.match[key].pluginChoice=choice;
+    S.match[matchKey]=S.match[matchKey]||{candidates:[],idx:0};
+    S.match[matchKey].pluginChoice=choice;
+    S.match[matchKey].pluginChoiceManual=!!manualChoice;
     save();
     currentProviderId=choice.providerId;
     currentVideoId=choice.uri||choice.id;
