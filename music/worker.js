@@ -871,6 +871,37 @@ async function handleProxy(origin, url, request) {
   return new Response(body, { status: r.status, headers });
 }
 
+async function handleNeteaseUrl(origin, url) {
+  const id = url.searchParams.get("id") || "";
+  if (!/^\d+$/.test(id)) return errorResponse(origin, 400, "bad_id", "歌曲 ID 不对");
+  const engines = [
+    async () => {
+      const r = await fetch("https://music.163.com/song/media/outer/url?id=" + id + ".mp3",
+        { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }, redirect: "manual" });
+      const loc = r.headers.get("Location") || "";
+      return loc.includes(".mp3") && !loc.includes("404") ? loc : null;
+    },
+    async () => {
+      const r = await fetch("https://music-api.gdstudio.xyz/api.php?types=url&id=" + id + "&source=netease",
+        { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(6000) });
+      const d = await r.json().catch(() => null);
+      return d && d.url ? d.url : null;
+    },
+    async () => {
+      const r = await fetch("https://api.injahow.cn/meting/?type=url&id=" + id + "&server=netease",
+        { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(6000) });
+      const d = await r.json().catch(() => null);
+      const u = d && (d.url || (d.data && d.data.url));
+      return u || null;
+    }
+  ];
+  const results = await Promise.allSettled(engines.map(fn => fn()));
+  for (const r of results) {
+    if (r.status === "fulfilled" && r.value) return jsonResponse(origin, 200, { url: r.value });
+  }
+  return errorResponse(origin, 404, "no_url", "所有引擎都拿不到播放链接");
+}
+
 export default {
   async fetch(request, env, ctx) { globalThis.__env = env;
     const url = new URL(request.url);
@@ -896,6 +927,9 @@ export default {
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
+      if (url.pathname === "/netease-url") {
+        return await handleNeteaseUrl(origin, url);
+      }
       if (url.pathname === "/proxy") {
         return await handleProxy(origin, url, request);
       }

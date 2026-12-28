@@ -1384,7 +1384,7 @@ async function resolveMusicFreeMedia(track,signal){
   const platform=track.pluginPlatform;
   const item=track.pluginItem||{};
   const embedded=item.source&&typeof item.source==="object"?item.source:{};
-  const qualities=["super","high","standard","low"];
+  const qualities=["standard"];
   let media=null;
   for(const quality of qualities){
     const value=embedded[quality];
@@ -1407,6 +1407,16 @@ async function resolveMusicFreeMedia(track,signal){
       }catch(error){
         if(signal&&signal.aborted)throw error;
         lastError=error;
+      }
+    }
+    if(!media){
+      const srcId=(item.extra&&(item.extra.url_id||item.extra.id))||item.id;
+      const srcName=item.extra&&item.extra.source;
+      if(srcName==="netease"&&/^\d+$/.test(String(srcId||""))){
+        try{
+          const d=await workerGet("/netease-url?id="+srcId,{signal});
+          if(d&&d.url)media={url:d.url};
+        }catch(e){}
       }
     }
     if(!media&&lastError)throw new Error("插件音源解析失败："+(lastError.message||"请检查插件兼容性"));
