@@ -692,7 +692,8 @@ function save(){
   },220);
 }
 window.addEventListener("pagehide",flushSave);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")flushSave()});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){flushSave();
+  try{if(playerState===1&&typeof prematchNextNetease==="function")prematchNextNetease()}catch(e){}}});
 const isFav=t=>S.favorites.some(f=>trackKey(f)===trackKey(t));
 function toggleFav(t){const k=trackKey(t);
   if(isFav(t)){S.favorites=S.favorites.filter(f=>trackKey(f)!==k);toast("已取消收藏")}
