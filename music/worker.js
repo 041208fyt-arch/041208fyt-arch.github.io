@@ -844,6 +844,26 @@ async function handleNeteasePlaylist(origin, url) {
   return jsonResponse(origin, 200, { name: pl.name || "网易云歌单", cover: pl.coverImgUrl || "", tracks });
 }
 
+async function handleProxy(origin, url) {
+  const target = url.searchParams.get("u") || "";
+  let parsed;
+  try { parsed = new URL(target); } catch { return errorResponse(origin, 400, "bad_url", "代理地址无效"); }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password)
+    return errorResponse(origin, 400, "bad_url", "只允许 HTTPS 地址");
+  const host = parsed.hostname.toLowerCase();
+  if (host === "localhost" || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.endsWith(".local"))
+    return errorResponse(origin, 400, "bad_host", "不允许的地址");
+  const r = await fetch(parsed.toString(), {
+    headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+               "Referer": "https://" + host + "/", "Accept": "application/json, text/plain, */*" },
+    redirect: "follow"
+  });
+  const body = await r.arrayBuffer();
+  const headers = corsHeaders(origin);
+  headers["Content-Type"] = r.headers.get("Content-Type") || "application/json";
+  return new Response(body, { status: r.status, headers });
+}
+
 export default {
   async fetch(request, env, ctx) { globalThis.__env = env;
     const url = new URL(request.url);
@@ -865,10 +885,13 @@ export default {
     if (request.headers.get("X-Music-Key") !== env.MUSIC_KEY && url.searchParams.get("k") !== env.MUSIC_KEY)
       return errorResponse(origin, 401, "unauthorized", "X-Music-Key 不正确");
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    if (url.pathname !== "/stream" && rateLimited(ip))
+    if (url.pathname !== "/stream" && url.pathname !== "/proxy" && rateLimited(ip))
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
+      if (url.pathname === "/proxy") {
+        return await handleProxy(origin, url);
+      }
       if (url.pathname === "/resolve") {
         return await withCache(ctx, origin, request, RESOLVE_CACHE_TTL_SECONDS, () => handleResolve(origin, url));
       }
