@@ -14,11 +14,9 @@
  *   GET /search?q=
  *   GET /playlist?id=&type=playlist|album|track
  *
- * Auth: header `X-Music-Key` must match env secret MUSIC_KEY.
- * This is obfuscation, not real security: the key ships in the public
- * site's JS. It only stops casual scraping / random abuse. CORS is
- * restricted to the GitHub Pages and Cloudflare Pages origins (+ localhost for testing) and a
- * best-effort per-IP rate limit runs in memory (per isolate).
+ * Public browser API: the old client-embedded key was not a secret and has
+ * been removed. Access is origin-checked, with Cloudflare Rate Limiting API
+ * bindings for per-IP API/stream quotas and an in-memory local fallback.
  */
 
 const ALLOWED_ORIGINS = new Set([
@@ -112,6 +110,7 @@ async function fetchStreamUpstream(initialUrl, headers, clientSignal) {
 }
 
 const RATE_LIMIT_PER_MIN = 90;
+const STREAM_RATE_LIMIT_PER_MIN = 240;
 const RESOLVE_CACHE_TTL_SECONDS = 120;
 const SEARCH_CACHE_TTL_SECONDS = 300;
 const FORMATS_CACHE_TTL_SECONDS = 120;
@@ -143,7 +142,10 @@ function isAllowedOrigin(origin) {
 function corsHeaders(origin) {
   const h = {
     "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Music-Key",
+    // Keep the retired header name during rollout so the previous Pages build
+    // can still pass CORS preflight. Its value is ignored and is not authentication.
+    "Access-Control-Allow-Headers": "Content-Type, Range, X-Music-Key",
+    "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };
@@ -166,18 +168,32 @@ function errorResponse(origin, status, code, message) {
   return jsonResponse(origin, status, { ok: false, error: { code, message } });
 }
 
-function rateLimited(ip) {
+function rateLimited(ip, limit = RATE_LIMIT_PER_MIN, scope = "api") {
   const now = Date.now();
-  let bucket = rateBuckets.get(ip);
+  const bucketKey = scope + ":" + String(ip || "unknown");
+  let bucket = rateBuckets.get(bucketKey);
   if (!bucket || now >= bucket.resetAt) {
     bucket = { count: 0, resetAt: now + 60_000 };
-    rateBuckets.set(ip, bucket);
+    rateBuckets.set(bucketKey, bucket);
     if (rateBuckets.size > 5000) {
-      for (const [k, v] of rateBuckets) if (now >= v.resetAt) rateBuckets.delete(k);
+      for (const [key, value] of rateBuckets) if (now >= value.resetAt) rateBuckets.delete(key);
     }
   }
   bucket.count += 1;
-  return bucket.count > RATE_LIMIT_PER_MIN;
+  return bucket.count > limit;
+}
+
+async function isRequestRateLimited(env, ip, isStream) {
+  const binding = isStream ? env?.MM_STREAM_RATE_LIMIT : env?.MM_API_RATE_LIMIT;
+  if (binding && typeof binding.limit === "function") {
+    try {
+      const result = await binding.limit({ key: String(ip || "unknown") });
+      return !result || result.success !== true;
+    } catch (error) {
+      console.warn("[My Music] Cloudflare rate-limit binding failed; using local fallback.", error);
+    }
+  }
+  return rateLimited(ip,isStream?STREAM_RATE_LIMIT_PER_MIN:RATE_LIMIT_PER_MIN,isStream?"stream":"api");
 }
 
 async function fetchWithTimeout(url, ms, init = {}) {
@@ -860,12 +876,8 @@ export default {
     }
     if (!isAllowedOrigin(origin))
       return errorResponse(origin, 403, "origin_forbidden", "Origin 不在允许列表");
-    if (!env || !env.MUSIC_KEY)
-      return errorResponse(origin, 503, "not_configured", "Worker 未设置 MUSIC_KEY secret");
-    if (request.headers.get("X-Music-Key") !== env.MUSIC_KEY && url.searchParams.get("k") !== env.MUSIC_KEY)
-      return errorResponse(origin, 401, "unauthorized", "X-Music-Key 不正确");
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    if (url.pathname !== "/stream" && rateLimited(ip))
+    if (await isRequestRateLimited(env, ip, url.pathname === "/stream"))
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
@@ -914,4 +926,5 @@ export default {
 };
 
 // Exported for node unit tests (ignored by the Workers runtime).
-export { scoreCandidate, rankCandidates, pickFormats, parseSpotifyEmbed, normalizeSearchResults };
+export { scoreCandidate, rankCandidates, pickFormats, parseSpotifyEmbed, normalizeSearchResults,
+  isAllowedStreamUrl, normalizeSingleByteRange, fetchStreamUpstream, rateLimited, isRequestRateLimited };
