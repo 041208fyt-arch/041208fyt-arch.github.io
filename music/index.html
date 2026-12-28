@@ -2490,7 +2490,7 @@ async function prematchNextNetease(){
     if(cached){delete S.match[key].pluginChoice;save()}
     const query=(nt.title||"")+" "+(nt.artist||"");
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [query.trim(),1,"music"],{timeoutMs:15000});
+      [query.trim(),1,"music"],{timeoutMs:9000});
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
     const best=bestMusicFreeCandidate(nt,items.slice(0,20),rec);
     if(best){
@@ -2552,7 +2552,7 @@ async function playAt(index,{fromHistory=false}={}){
     if(!choice){
       const query=(currentTrack.title||"")+" "+(currentTrack.artist||"");
       const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-        [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
+        [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:9000});
       if(seq!==matchSeq||controller.signal.aborted)return;
       const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
       rankedChoices=rankMusicFreeCandidates(currentTrack,items.slice(0,60),rec)
@@ -2560,7 +2560,7 @@ async function playAt(index,{fromHistory=false}={}){
       if(!rankedChoices.length){
         // Retry with title-only query: artist name may push the right version out of top results.
         const result2=await MusicFreePluginRuntime.call(rec.platform,"search",
-          [(currentTrack.title||"").trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
+          [(currentTrack.title||"").trim(),1,"music"],{signal:controller.signal,timeoutMs:9000});
         if(seq!==matchSeq||controller.signal.aborted)return;
         const items2=Array.isArray(result2)?result2:(Array.isArray(result2?.data)?result2.data:[]);
         rankedChoices=rankMusicFreeCandidates(currentTrack,items2.slice(0,60),rec)
@@ -2602,8 +2602,12 @@ async function playAt(index,{fromHistory=false}={}){
         backup={videoId:vids[0].videoId};
       }
       if(seq!==matchSeq||controller.signal.aborted)return;
+      let backupFormat=backup.formats?seedWorkerFormat(backup.videoId,backup.formats):null;
+      if(!backupFormat)backupFormat=await YouTubeSource.audioFormat(backup.videoId,{signal:controller.signal});
+      if(!backupFormat||!backupFormat.url)throw new Error("YouTube 备用音频格式解析失败");
+      if(seq!==matchSeq||controller.signal.aborted)return;
       currentProviderId="youtube";currentVideoId=backup.videoId;
-      playVideoId(backup.videoId);
+      startAudio(backupFormat,backup.videoId,0);
       toast("网易云不可用，已切换 YouTube 备用音源",4500);
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
@@ -2666,7 +2670,7 @@ async function changeVersion(){
   busy("搜索网易云版本…");
   try{
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:15000});
+      [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:9000});
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
     const ranked=rankMusicFreeCandidates(currentTrack,items.slice(0,60),rec);
     const mapped=ranked.filter(entry=>entry.match.accepted).map(entry=>entry.item);
