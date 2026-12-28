@@ -66,7 +66,7 @@ test("upstream proxy stops on a redirect outside googlevideo", async () => {
   try {
     await assert.rejects(
       fetchStreamUpstream(new URL("https://rr1.googlevideo.com/audio"), {}, null),
-      /redirect/i
+      /不允许的地址|重定向/
     );
     assert.equal(calls, 1);
   } finally {
