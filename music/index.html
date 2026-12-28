@@ -3393,6 +3393,7 @@ function bindQueueDrag(body){
 
     activeDrag=Object.assign(state,{
       floating,startLeft:rect.left,startTop:rect.top,startX:state.clientX,startY:state.clientY,
+      currentLeft:rect.left,currentTop:rect.top,targetLeft:rect.left,targetTop:rect.top,motionFrame:0,
       liftOffsetX:state.clientX-rect.left,liftOffsetY:state.clientY-rect.top
     });
     row.classList.add("queue-source-placeholder");
@@ -3404,12 +3405,26 @@ function bindQueueDrag(body){
     if(!activeDrag)return;
     const state=activeDrag,rect=body.getBoundingClientRect();
     const maxLeft=Math.max(0,window.innerWidth-state.floating.offsetWidth);
-    const left=Math.max(0,Math.min(maxLeft,clientX-state.liftOffsetX));
-    const top=clientY-state.liftOffsetY;
-    state.floating.style.transition="none";
-    state.floating.style.left=left+"px";
-    state.floating.style.top=top+"px";
-    state.floating.style.transform="translate3d(0,0,0) scale(1.035)";
+    state.targetLeft=Math.max(0,Math.min(maxLeft,clientX-state.liftOffsetX));
+    state.targetTop=clientY-state.liftOffsetY;
+    if(!state.motionFrame){
+      const tick=()=>{
+        if(activeDrag!==state){state.motionFrame=0;return}
+        state.currentLeft+=(state.targetLeft-state.currentLeft)*.38;
+        state.currentTop+=(state.targetTop-state.currentTop)*.38;
+        state.floating.style.left=state.currentLeft+"px";
+        state.floating.style.top=state.currentTop+"px";
+        if(Math.abs(state.targetLeft-state.currentLeft)>.35||Math.abs(state.targetTop-state.currentTop)>.35){
+          state.motionFrame=requestAnimationFrame(tick);
+        }else{
+          state.currentLeft=state.targetLeft;state.currentTop=state.targetTop;
+          state.floating.style.left=state.currentLeft+"px";
+          state.floating.style.top=state.currentTop+"px";
+          state.motionFrame=0;
+        }
+      };
+      state.motionFrame=requestAnimationFrame(tick);
+    }
     const edge=54;
     if(clientY<rect.top+edge)body.scrollTop-=Math.max(4,(rect.top+edge-clientY)*.2);
     else if(clientY>rect.bottom-edge)body.scrollTop+=Math.max(4,(clientY-(rect.bottom-edge))*.2);
@@ -3428,20 +3443,28 @@ function bindQueueDrag(body){
     clearPendingTouch();
     if(!activeDrag)return;
     const finished=activeDrag;activeDrag=null;
+    if(finished.motionFrame)cancelAnimationFrame(finished.motionFrame);
     const row=finished.row,float=finished.floating;
     const destination=row.getBoundingClientRect();
-    row.classList.remove("queue-source-placeholder");
+    const order=[...body.querySelectorAll(".q-row")].map(item=>Number(item.dataset.queueIndex));
     body.classList.remove("drag-active");
     float.classList.remove("is-lifted");
     float.classList.add("is-dropping");
     float.style.transition="";
     float.style.left=destination.left+"px";float.style.top=destination.top+"px";
-    float.style.transform="translate3d(0,0,0) scale(.985)";
-    float.style.opacity="0";
-    const order=[...body.querySelectorAll(".q-row")].map(item=>Number(item.dataset.queueIndex));
-    // The floating visual fades into the restored real row; the queue model commits once.
-    applyQueueDOMOrder(order);
-    setTimeout(()=>{if(float.isConnected)float.remove()},210);
+    float.style.transform="translate3d(0,0,0) scale(.99)";
+    // Keep the source gap visible until the floating card has visibly landed.
+    let committed=false;
+    const commit=()=>{
+      if(committed)return;committed=true;
+      row.classList.remove("queue-source-placeholder");
+      if(float.isConnected)float.remove();
+      applyQueueDOMOrder(order);
+    };
+    float.addEventListener("transitionend",event=>{
+      if(event.target===float&&(event.propertyName==="top"||event.propertyName==="transform"))commit();
+    });
+    setTimeout(commit,260);
   };
 
   // Desktop pointer interaction. Capture stays on the stable queue container.
