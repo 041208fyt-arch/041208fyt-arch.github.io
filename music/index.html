@@ -2685,14 +2685,7 @@ async function playAt(index,{fromHistory=false}={}){
   loadLyrics(currentTrack);
   invalidatePreload();
 
-  const rec=getNetEasePlugin();
-  if(!rec){
-    finishPlaybackDiag("missing-netease-plugin");
-    setTrackLoading(false);
-    toast("没有找到已启用的网易云插件，请到音乐库 → 插件检查安装状态。",5000);
-    if(activeMatchController===controller)activeMatchController=null;
-    return;
-  }
+  const rec=getNetEasePlugin()||{platform:"worker-only"};
   try{
     let choice=null;
     const cacheEntry=S.match[trackKey(currentTrack)];
