@@ -2635,7 +2635,7 @@ async function playAt(index,{fromHistory=false}={}){
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
       setTrackLoading(false);
-      toast("网易云播放失败；YouTube 备用也不可用："+(backupError.message||error.message||"音源不可用"),6000);
+      toast("网易云失败："+(error.message||"未知")+"；YouTube备用："+(backupError.message||"不可用"),8000);
     }
   }finally{
     if(activeMatchController===controller)activeMatchController=null;
