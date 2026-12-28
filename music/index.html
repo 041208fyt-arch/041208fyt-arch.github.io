@@ -2665,6 +2665,8 @@ function preloadResolvedAudio(record){
       aheadCache.set(record.key,rec);
     }else{
       rec.index=nextIndex;
+      rec.expiresAt=preResolvedExpiryAt(record);
+      rec.diag=record.diag||rec.diag||{events:{}};
     }
     if(nextIndex>=0&&plannedAhead[0]===nextIndex){
       preloadState=rec;preloadPendingKey="";
@@ -2705,8 +2707,8 @@ async function prematchNextTrack(){
   const signal=controller.signal;
   let nt=null,key="",neteaseError=null,searchSteps=[];
   try{
-    const nextQueueIndex=planAheadIndices(1)[0];
-    nt=nextQueueIndex!=null?queue[nextQueueIndex]:(queue[qIndex+1]||null);
+    const nextQueueIndex=plannedAhead.length?plannedAhead[0]:planAheadIndices(1)[0];
+    nt=nextQueueIndex!=null?queue[nextQueueIndex]:null;
     if(!nt)return;
     key=trackKey(nt);
     if(preResolvedNext&&preResolvedNext.key===key&&isPreResolvedFresh(preResolvedNext)){
