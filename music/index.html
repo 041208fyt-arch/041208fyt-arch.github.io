@@ -421,7 +421,17 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
 .tab.on svg{filter:drop-shadow(0 0 7px rgba(255,255,255,.14))}
 #np-cover-wrap{border-radius:12px}
 #np-play{box-shadow:0 7px 24px rgba(0,0,0,.28)}
-.pl-search-wrap{position:relative;margin:0 16px 8px}
+.pl-tools-row{display:flex;align-items:center;gap:8px;margin:0 16px 8px}
+.pl-search-wrap{position:relative;flex:1;min-width:0;margin:0}
+.pl-sort-btn{
+  flex:none;height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  padding:0 11px;border:1px solid rgba(255,255,255,.08);border-radius:9px;
+  background:#252525;color:rgba(255,255,255,.78);font-size:12px;font-weight:650;
+  white-space:nowrap;transition:background .16s,border-color .16s,color .16s;
+}
+.pl-sort-btn:active{background:#343434;border-color:rgba(255,255,255,.2);color:#fff}
+.pl-sort-btn svg{width:17px;height:17px;flex:none}
+.pl-sort-btn .sort-current{color:#fff}
 .pl-search-icon{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:18px;height:18px;color:rgba(255,255,255,.5);pointer-events:none}
 #pl-search{width:100%;height:44px;border:1px solid rgba(255,255,255,.07);border-radius:9px;background:#252525;color:#fff;padding:0 42px;font:inherit;font-size:14px;outline:none;appearance:none;-webkit-appearance:none}
 #pl-search::placeholder{color:rgba(255,255,255,.46)}
@@ -2834,6 +2844,91 @@ setInterval(()=>{
 /* ============ UI ============ */
 let curView="home",curPlaylistId=null,searchTracks=[],searchSeq=0,searchController=null,playlistSearchTerm="";
 let playlistOpenSeq=0,playlistChunkState=null,playlistChunkObserver=null;
+let playlistSortPrefs={};
+try{playlistSortPrefs=JSON.parse(localStorage.getItem("mm-playlist-sort-v1")||"{}")||{}}catch(error){playlistSortPrefs={}}
+const playlistSortOptions=[
+  {key:"custom",label:"自定义顺序"},
+  {key:"title",label:"歌曲名称"},
+  {key:"artist",label:"艺人"},
+  {key:"album",label:"专辑"},
+  {key:"duration",label:"时长"}
+];
+function getPlaylistSort(id){
+  const value=playlistSortPrefs[id];
+  return value&&playlistSortOptions.some(option=>option.key===value.key)
+    ?{key:value.key,desc:!!value.desc}:{key:"custom",desc:false};
+}
+function playlistHasAddedDates(p){
+  return Array.isArray(p.tracks)&&p.tracks.length>0&&p.tracks.every(track=>
+    track&&(track.addedAt||track.added_at||track.dateAdded||track.date_added));
+}
+function availablePlaylistSortOptions(p){
+  return playlistHasAddedDates(p)?[{key:"added",label:"最近添加"},...playlistSortOptions]:playlistSortOptions;
+}
+function setPlaylistSort(id,key){
+  const current=getPlaylistSort(id);
+  const next=key===current.key&&key!=="custom"
+    ?{key,desc:!current.desc}:{key,desc:key==="added"};
+  playlistSortPrefs[id]=next;
+  try{localStorage.setItem("mm-playlist-sort-v1",JSON.stringify(playlistSortPrefs))}catch(error){}
+  return next;
+}
+function sortedPlaylistTracks(p){
+  const setting=getPlaylistSort(p.id),tracks=(p.tracks||[]).map((track,index)=>({track,index}));
+  if(setting.key==="custom")return tracks.map(entry=>entry.track);
+  const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+  const compare=(a,b)=>{
+    let result=0;
+    if(setting.key==="title")result=collator.compare(a.track.title||"",b.track.title||"");
+    else if(setting.key==="artist")result=collator.compare(a.track.artist||"",b.track.artist||"");
+    else if(setting.key==="album")result=collator.compare(a.track.album||"",b.track.album||"");
+    else if(setting.key==="duration")result=(Number(a.track.durationMs)||0)-(Number(b.track.durationMs)||0);
+    else if(setting.key==="added"){
+      const getDate=t=>new Date(t.addedAt||t.added_at||t.dateAdded||t.date_added||0).getTime()||0;
+      result=getDate(a.track)-getDate(b.track);
+    }
+    return (setting.desc?-1:1)*result||a.index-b.index;
+  };
+  return tracks.sort(compare).map(entry=>entry.track);
+}
+function playlistSortLabel(id){
+  const setting=getPlaylistSort(id);
+  const option=playlistSortOptions.concat({key:"added",label:"最近添加"})
+    .find(item=>item.key===setting.key)||playlistSortOptions[0];
+  return setting.key==="custom"?"自定义":option.label+(setting.desc?" ↓":" ↑");
+}
+function syncActiveQueueToPlaylistSort(p){
+  if(!currentTrack||queue.length!==p.tracks.length)return;
+  const oldKeys=queue.map(trackKey).sort(),playlistKeys=p.tracks.map(trackKey).sort();
+  if(oldKeys.length!==playlistKeys.length||oldKeys.some((key,index)=>key!==playlistKeys[index]))return;
+  const oldQueue=queue.slice();
+  const playedKeys=[...playedSet].map(index=>oldQueue[index]).filter(Boolean).map(trackKey);
+  const historyKeys=history.map(index=>oldQueue[index]).filter(Boolean).map(trackKey);
+  const nextQueue=sortedPlaylistTracks(p),newIndex=new Map(nextQueue.map((track,index)=>[trackKey(track),index]));
+  queue=nextQueue;
+  qIndex=Math.max(0,newIndex.get(trackKey(currentTrack))??0);
+  playedSet=new Set(playedKeys.map(key=>newIndex.get(key)).filter(Number.isInteger));
+  playedSet.add(qIndex);
+  history=historyKeys.map(key=>newIndex.get(key)).filter(Number.isInteger);
+  if(!history.length)history=[qIndex];
+  invalidatePreload();saveLast();renderQueue();
+  if(playerState===1)preloadNextTrack();
+}
+function openPlaylistSortMenu(p){
+  const current=getPlaylistSort(p.id);
+  openSheet("排序方式","再次点选当前方式可切换升序 / 降序；自定义顺序保留歌单原始排列。",
+    availablePlaylistSortOptions(p).map(option=>({
+      label:(current.key===option.key?"✓ ":"")+option.label+
+        (current.key===option.key&&option.key!=="custom"?(current.desc?" ↓":" ↑"):""),
+      fn:()=>{
+        setPlaylistSort(p.id,option.key);
+        const button=$("#pl-sort-btn");
+        if(button)button.querySelector(".sort-current").textContent=playlistSortLabel(p.id);
+        syncActiveQueueToPlaylistSort(p);
+        renderPlaylistTrackList(p,playlistSearchTerm);
+      }
+    })));
+}
 const seedTrackPending=new Map();
 const FAV_ID="__fav",RECENT_ID="__recent";
 function getPlaylist(id){
@@ -3038,12 +3133,12 @@ function renderPlaylistTrackList(p,query=""){
   const root=$("#pl-tracks");if(!root)return;
   if(playlistChunkObserver)playlistChunkObserver.disconnect();
   const normalized=String(query||"").trim().toLocaleLowerCase();
-  const indices=[];
-  for(let i=0;i<p.tracks.length;i++){
-    const t=p.tracks[i]||{};
+  const orderedTracks=sortedPlaylistTracks(p);
+  const tracks=orderedTracks.filter(t=>{
     const haystack=[t.title,t.artist,t.album,t.sourceLabel].filter(Boolean).join(" ").toLocaleLowerCase();
-    if(!normalized||haystack.includes(normalized))indices.push(i);
-  }
+    return !normalized||haystack.includes(normalized);
+  });
+  const indices=tracks.map((_,index)=>index);
   const status=$("#pl-search-status");
   if(status)status.textContent=normalized?"找到 "+indices.length+" 首歌曲":"共 "+p.tracks.length+" 首歌曲";
   root.innerHTML="";
@@ -3051,7 +3146,7 @@ function renderPlaylistTrackList(p,query=""){
     root.innerHTML='<div class="empty"><div class="big">没有找到这首歌</div><p>试试歌曲名或歌手名的其他关键词。</p></div>';
     playlistChunkState=null;return;
   }
-  const state={id:p.id,tracks:p.tracks,indices,name:p.name,container:root,rendered:0};
+  const state={id:p.id,tracks,indices,name:p.name,container:root,rendered:0};
   playlistChunkState=state;
   appendPlaylistChunk(state);
 }
@@ -3109,18 +3204,22 @@ async function openPlaylist(id){const _p=S.playlists.find(x=>x.id===id);if(_p){_
         <button class="play-big" id="pl-play">${ICON.play}</button>
       </div>
     </div>
-    ${p.tracks.length?"<div class=\"pl-search-wrap\"><svg class=\"pl-search-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><circle cx=\"10.8\" cy=\"10.8\" r=\"6.8\"/><path d=\"m16 16 4.5 4.5\"/></svg><input id=\"pl-search\" type=\"search\" value=\""+esc(playlistSearchTerm)+"\" placeholder=\"在此歌单中搜索歌曲或歌手\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><button id=\"pl-search-clear\" type=\"button\" aria-label=\"清空搜索\">×</button></div><div id=\"pl-search-status\"></div>":""}
+    ${p.tracks.length?"<div class=\"pl-tools-row\"><div class=\"pl-search-wrap\"><svg class=\"pl-search-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><circle cx=\"10.8\" cy=\"10.8\" r=\"6.8\"/><path d=\"m16 16 4.5 4.5\"/></svg><input id=\"pl-search\" type=\"search\" value=\""+esc(playlistSearchTerm)+"\" placeholder=\"在此歌单中搜索歌曲或歌手\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><button id=\"pl-search-clear\" type=\"button\" aria-label=\"清空搜索\">×</button></div><button id=\"pl-sort-btn\" class=\"pl-sort-btn\" type=\"button\" aria-label=\"排序歌曲\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M4 6h16M7 12h13M10 18h10\"/><path d=\"m4 10 0 8m-3-3 3 3 3-3\"/></svg><span class=\"sort-current\">"+playlistSortLabel(id)+"</span></button></div><div id=\"pl-search-status\"></div>":""}
     <div id="pl-tracks">${p.tracks.length? "" : `<div class="empty"><div class="big">这里还是空的</div><p>${p.fav?"点歌曲旁边的爱心，就会收藏到这里。":""}</p></div>`}</div>`;
   showView("playlist");
   $("#pl-back").onclick=()=>showView(curView==="playlist"?"home":curView);
   $("#pl-play").onclick=()=>{
     if(!p.tracks.length)return;
-    if(currentTrack&&queueFrom===p.name&&queue.length===p.tracks.length){togglePlay();return}
-    startQueue(p.tracks,S.shuffle?Math.floor(Math.random()*p.tracks.length):0,p.name);
+    const ordered=sortedPlaylistTracks(p);
+    if(currentTrack&&queueFrom===p.name&&queue.length===ordered.length&&
+       queue.every((track,index)=>trackKey(track)===trackKey(ordered[index]))){togglePlay();return}
+    startQueue(ordered,S.shuffle?Math.floor(Math.random()*ordered.length):0,p.name);
   };
   $("#pl-shuffle").onclick=()=>{S.shuffle=!S.shuffle;save();syncModeButtons();invalidatePreload();
     $("#pl-shuffle").classList.toggle("on",S.shuffle);
     toast(S.shuffle?"随机播放开（每首播一次不重复）":"随机播放关")};
+  const sortButton=$("#pl-sort-btn");
+  if(sortButton)sortButton.onclick=()=>openPlaylistSortMenu(p);
   const menu=$("#pl-menu");
   if(menu)menu.onclick=()=>openSheet(p.name,"",
     (p.source==="spotify"?[{label:"重新导入更新歌单",fn:()=>reimport(p)}]:[]).concat([
