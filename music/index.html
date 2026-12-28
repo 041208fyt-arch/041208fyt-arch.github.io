@@ -1238,26 +1238,53 @@ function mapMusicFreeItem(item,record){
 }
 
 function normalizeMusicMatchText(value){
-  return String(value||"").normalize("NFKD").toLowerCase()
+  return String(value||"").normalize("NFKC").normalize("NFKD").toLowerCase()
     .replace(/[\u0300-\u036f]/g,"")
+    .replace(/[\u2019\u2018\u0060\u00b4]/g,"'")
     .replace(/[^\p{L}\p{N}]+/gu,"");
 }
 function normalizeMusicMatchTitle(value){
   return normalizeMusicMatchText(String(value||"")
-    .replace(/\s*\((?:feat(?:uring)?|ft|with)\.?[^)]*\)/ig,"")
-    .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s+.+$/ig,"")
-    .replace(/\s*\((?:official|audio|lyrics?)\)/ig,""));
+    .replace(/\s*\[(?:网易|酷我|Audius|B站|哔哩哔哩|NetEase|Kuwo)\]\s*$/i,"")
+    .replace(/\s*[-–—]\s*\[(?:网易|酷我|Audius|B站|哔哩哔哩)\]\s*$/i,"")
+    .replace(/\s*[\[(（【](?:official(?:\s+(?:music\s+)?video| audio)?|audio|lyrics?|lyric video|visualizer)[\])）】]\s*/ig,"")
+    .replace(/\s*\((?:feat(?:uring)?|ft|with)\.?\s*[^)]*\)/ig,"")
+    .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s*.+$/ig,"")
+    .replace(/\s+/g," ").trim());
 }
 function splitMusicMatchArtists(value){
   const source=Array.isArray(value)?value:[value];
-  return source.flatMap(part=>{
-    const raw=part&&typeof part==="object"?(part.name||part.artistName||""):part;
-    return String(raw||"").split(/\s*(?:,|，|、|&|;|\+|\/|＆)\s*|\s+(?:feat(?:uring)?\.?|ft\.?|with|and)\s+/i);
-  }).map(normalizeMusicMatchText).filter(name=>name&&name!=="unknownartist"&&name!=="未知歌手");
+  const parts=source.flatMap(part=>{
+    const raw=musicFreeValueText(part);
+    if(!raw)return [];
+    return raw.split(/\s*(?:,|，|、|&|＆|;|；|\+|\/|／|·|•|｜|\|)\s*|\s+(?:feat(?:uring)?\.?|ft\.?|with|and|x|×)\s+/i);
+  });
+  const result=[],seen=new Set();
+  for(const part of parts){
+    const name=normalizeMusicMatchText(part);
+    if(!name||/^(?:unknownartist|unknownsinger|未知歌手|未知艺术家|佚名)$/.test(name)||seen.has(name))continue;
+    seen.add(name);result.push(name);
+  }
+  return result;
+}
+function musicLevenshteinSimilarity(a,b){
+  if(a===b)return 1;
+  if(!a||!b)return 0;
+  if(Math.abs(a.length-b.length)>Math.max(a.length,b.length)*.6)return 0;
+  let previous=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){
+    const current=[i];
+    for(let j=1;j<=b.length;j++)
+      current[j]=Math.min(current[j-1]+1,previous[j]+1,previous[j-1]+(a[i-1]===b[j-1]?0:1));
+    previous=current;
+  }
+  return 1-previous[b.length]/Math.max(a.length,b.length,1);
 }
 function musicTitleSimilarity(a,b){
   if(!a||!b)return 0;
   if(a===b)return 1;
+  const shorter=a.length<=b.length?a:b,longer=a.length>b.length?a:b;
+  const containment=shorter.length>=4&&longer.includes(shorter)?shorter.length/longer.length:0;
   const bigrams=value=>{
     const out=new Map();
     for(let i=0;i<value.length-1;i++){const gram=value.slice(i,i+2);out.set(gram,(out.get(gram)||0)+1)}
@@ -1266,17 +1293,19 @@ function musicTitleSimilarity(a,b){
   const aa=bigrams(a),bb=bigrams(b);let overlap=0;
   aa.forEach((count,key)=>{overlap+=Math.min(count,bb.get(key)||0)});
   const dice=2*overlap/Math.max(1,(a.length-1)+(b.length-1));
+  const lev=musicLevenshteinSimilarity(a,b);
   const ta=new Set(a.match(/[\p{L}\p{N}]{2,}/gu)||[]),tb=new Set(b.match(/[\p{L}\p{N}]{2,}/gu)||[]);
   let common=0;ta.forEach(token=>{if(tb.has(token))common++});
   const tokenScore=common/Math.max(1,Math.max(ta.size,tb.size));
-  return Math.max(dice,tokenScore);
+  return Math.max(containment,dice,lev,tokenScore);
 }
 function musicArtistSimilarity(a,b){
   if(!a||!b)return 0;
   if(a===b)return 1;
   const shorter=a.length<=b.length?a:b,longer=a.length>b.length?a:b;
-  if(shorter.length>=4&&longer.includes(shorter)&&shorter.length/longer.length>=.72)return .9;
-  return musicTitleSimilarity(a,b);
+  if(shorter.length>=4&&longer.includes(shorter)&&shorter.length/longer.length>=.68)return .94;
+  if(Math.min(a.length,b.length)<4)return 0;
+  return musicLevenshteinSimilarity(a,b);
 }
 function matchMusicArtists(wantedArtists,candidateArtists){
   const pairs=[];
@@ -1298,6 +1327,7 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const wantedTitle=normalizeMusicMatchTitle(wanted&&wanted.title);
   const candidateTitle=normalizeMusicMatchTitle(candidate&&candidate.title);
   const titleSimilarity=musicTitleSimilarity(wantedTitle,candidateTitle);
+  const exactTitle=!!wantedTitle&&wantedTitle===candidateTitle;
   const wantedArtists=splitMusicMatchArtists(wanted&&wanted.artist);
   const candidateArtists=splitMusicMatchArtists(candidate&&candidate.artist);
   const artistMatches=matchMusicArtists(wantedArtists,candidateArtists);
@@ -1306,50 +1336,49 @@ function scoreMusicFreeCandidate(wanted,candidate){
   const primaryArtistMatch=primaryArtistSimilarity>=.72;
   const artistOverlap=artistMatches.length;
   const artistOverlapRatio=wantedArtists.length?artistOverlap/wantedArtists.length:0;
+  const secondaryMatches=artistMatches.filter(match=>match.index!==0).length;
 
-  let score=titleSimilarity===1?78:titleSimilarity>=.94?70:titleSimilarity>=.88?64:
-    titleSimilarity>=.82?56:titleSimilarity>=.76?43:titleSimilarity>=.7?24:0;
-  if(primaryArtistSimilarity>=.9)score+=42;
-  else if(primaryArtistSimilarity>=.82)score+=36;
-  else if(primaryArtistSimilarity>=.72)score+=29;
-  // Partial overlap is valid evidence: a plugin may omit one of the featured artists.
-  score+=artistMatches.filter(match=>match.index!==0).length*18;
-  if(artistOverlap>0&&artistOverlapRatio>=.5)score+=8;
+  let score=exactTitle?110:titleSimilarity>=.96?94:titleSimilarity>=.9?82:
+    titleSimilarity>=.84?67:titleSimilarity>=.76?47:titleSimilarity>=.68?28:0;
+  if(primaryArtistSimilarity>=.96)score+=58;
+  else if(primaryArtistSimilarity>=.88)score+=50;
+  else if(primaryArtistSimilarity>=.8)score+=42;
+  else if(primaryArtistSimilarity>=.72)score+=32;
+  score+=secondaryMatches*14;
+  if(artistOverlap>0&&artistOverlapRatio>=.5)score+=9;
   if(wantedArtists.length>1&&artistOverlap===wantedArtists.length)score+=7;
-  if(wantedArtists.length&&artistOverlap===0)score-=82;
+  if(wantedArtists.length&&artistOverlap===0)score-=90;
 
   const wantedDuration=Number(wanted&&wanted.durationMs)||0;
   const candidateDuration=Number(candidate&&candidate.durationMs)||0;
   const durationDiff=wantedDuration&&candidateDuration?Math.abs(wantedDuration-candidateDuration)/1000:null;
   if(durationDiff!==null){
-    if(durationDiff<=3)score+=18;
-    else if(durationDiff<=8)score+=13;
-    else if(durationDiff<=15)score+=6;
-    else if(durationDiff>25)score-=22;
+    if(durationDiff<=3)score+=14;
+    else if(durationDiff<=8)score+=9;
+    else if(durationDiff<=15)score+=3;
+    else if(durationDiff>35)score-=10;
   }
-  const versionFlags=/\b(live|remix|acoustic|instrumental|karaoke|nightcore|slowed|sped\s*up|radio\s*edit|demo)\b|现场|混音|伴奏|翻唱|加速|降速/i;
+  const versionFlags=/\b(live|remix|acoustic|instrumental|karaoke|nightcore|slowed|sped\s*up|radio\s*edit|demo|cover)\b|现场|混音|伴奏|翻唱|加速|降速|不插电/i;
   const wantedVersion=(String(wanted&&wanted.title||"")+" "+String(wanted&&wanted.album||"")).match(versionFlags);
   const candidateVersion=(String(candidate&&candidate.title||"")+" "+String(candidate&&candidate.album||"")).match(versionFlags);
-  if(candidateVersion&&!wantedVersion)score-=32;
+  const versionMismatch=!!candidateVersion&&!wantedVersion;
+  if(versionMismatch)score-=42;
 
-  const titlePass=titleSimilarity>=.80;
+  const titlePass=titleSimilarity>=.82;
   const artistPass=wantedArtists.length?artistOverlap>0:
-    (titleSimilarity>=.95&&durationDiff!==null&&durationDiff<=5);
-  const accepted=titlePass&&artistPass&&score>=(durationDiff===null?91:98);
-  return{score,titleSimilarity,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
+    (exactTitle&&durationDiff!==null&&durationDiff<=5);
+  const accepted=titlePass&&artistPass&&!versionMismatch&&score>=92;
+  return{score,titleSimilarity,exactTitle,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
     artistOverlapRatio,matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
-    durationDiff,accepted};
+    durationDiff,versionMismatch,accepted};
 }
 function rankMusicFreeCandidates(wanted,items,record){
-  return (Array.isArray(items)?items:[])
-    .map(raw=>mapMusicFreeItem(raw,record))
-    .filter(Boolean)
-    .map(item=>({item,match:scoreMusicFreeCandidate(wanted,item)}))
+  const mapped=(Array.isArray(items)?items:[]).map(raw=>mapMusicFreeItem(raw,record)).filter(Boolean);
+  return mapped.map(item=>({item,match:scoreMusicFreeCandidate(wanted,item)}))
     .sort((a,b)=>b.match.score-a.match.score);
 }
 function bestMusicFreeCandidate(wanted,items,record){
-  const ranked=rankMusicFreeCandidates(wanted,items,record);
-  return ranked.find(entry=>entry.match.accepted)||null;
+  return rankMusicFreeCandidates(wanted,items,record).find(entry=>entry.match.accepted)||null;
 }
 
 function registerMusicFreeProvider(record){
