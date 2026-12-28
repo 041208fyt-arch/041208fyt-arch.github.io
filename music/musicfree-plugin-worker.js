@@ -98,8 +98,8 @@
       }
     }
     try {
-      const proxyUrl = "https://my-music-resolver.theo-music-66fef5.workers.dev/proxy?k=NOzC8J4ak70c4jly2Dh1B9iAP3cMlO0d&u=" + encodeURIComponent(url.href);
-      const response = await nativeFetch(proxyUrl, options);
+      const response = await nativeFetch(url.href, options);
+      if (response.url) await assertAllowed(response.url, signal);
 
       return response;
     } finally { if (detachSignals) detachSignals(); }
