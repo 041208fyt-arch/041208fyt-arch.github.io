@@ -168,9 +168,16 @@ function errorResponse(origin, status, code, message) {
   return jsonResponse(origin, status, { ok: false, error: { code, message } });
 }
 
-function rateLimited(ip, limit = RATE_LIMIT_PER_MIN, scope = "api") {
+function getRateLimitKey(clientId, ip) {
+  const id = String(clientId || "").trim().toLowerCase();
+  return /^[a-f0-9]{32}$/.test(id)
+    ? "browser:" + id
+    : "legacy-ip:" + String(ip || "unknown");
+}
+
+function rateLimited(subjectKey, limit = RATE_LIMIT_PER_MIN, scope = "api") {
   const now = Date.now();
-  const bucketKey = scope + ":" + String(ip || "unknown");
+  const bucketKey = scope + ":" + String(subjectKey || "unknown");
   let bucket = rateBuckets.get(bucketKey);
   if (!bucket || now >= bucket.resetAt) {
     bucket = { count: 0, resetAt: now + 60_000 };
@@ -183,17 +190,17 @@ function rateLimited(ip, limit = RATE_LIMIT_PER_MIN, scope = "api") {
   return bucket.count > limit;
 }
 
-async function isRequestRateLimited(env, ip, isStream) {
+async function isRequestRateLimited(env, subjectKey, isStream) {
   const binding = isStream ? env?.MM_STREAM_RATE_LIMIT : env?.MM_API_RATE_LIMIT;
   if (binding && typeof binding.limit === "function") {
     try {
-      const result = await binding.limit({ key: String(ip || "unknown") });
+      const result = await binding.limit({ key: String(subjectKey || "unknown") });
       return !result || result.success !== true;
     } catch (error) {
       console.warn("[My Music] Cloudflare rate-limit binding failed; using local fallback.", error);
     }
   }
-  return rateLimited(ip,isStream?STREAM_RATE_LIMIT_PER_MIN:RATE_LIMIT_PER_MIN,isStream?"stream":"api");
+  return rateLimited(subjectKey,isStream?STREAM_RATE_LIMIT_PER_MIN:RATE_LIMIT_PER_MIN,isStream?"stream":"api");
 }
 
 async function fetchWithTimeout(url, ms, init = {}) {
@@ -877,7 +884,8 @@ export default {
     if (!isAllowedOrigin(origin))
       return errorResponse(origin, 403, "origin_forbidden", "Origin 不在允许列表");
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    if (await isRequestRateLimited(env, ip, url.pathname === "/stream"))
+    const subjectKey = getRateLimitKey(url.searchParams.get("cid"), ip);
+    if (await isRequestRateLimited(env, subjectKey, url.pathname === "/stream"))
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
@@ -927,4 +935,4 @@ export default {
 
 // Exported for node unit tests (ignored by the Workers runtime).
 export { scoreCandidate, rankCandidates, pickFormats, parseSpotifyEmbed, normalizeSearchResults,
-  isAllowedStreamUrl, normalizeSingleByteRange, fetchStreamUpstream, rateLimited, isRequestRateLimited };
+  isAllowedStreamUrl, normalizeSingleByteRange, fetchStreamUpstream, getRateLimitKey, rateLimited, isRequestRateLimited };
