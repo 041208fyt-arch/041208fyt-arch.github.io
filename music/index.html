@@ -1177,25 +1177,63 @@ MusicSources.register({
   }
 });
 
+function musicFreeValueText(value){
+  if(value==null)return "";
+  if(typeof value==="string"||typeof value==="number")return String(value).trim();
+  if(Array.isArray(value))return value.map(musicFreeValueText).filter(Boolean).join(" / ");
+  if(typeof value==="object"){
+    for(const key of ["name","artistName","artist_name","singerName","nickname","title","value"]){
+      if(value[key]!=null){const text=musicFreeValueText(value[key]);if(text)return text}
+    }
+  }
+  return "";
+}
+function musicFreeArtistText(item){
+  if(!item||typeof item!=="object")return "";
+  const values=[];
+  for(const key of ["artist","artists","singer","singers","author","artistName","artist_name","singerName","subtitle"]){
+    const value=item[key];
+    if(value==null)continue;
+    const text=musicFreeValueText(value);
+    if(text&&!values.includes(text))values.push(text);
+  }
+  return values[0]||"";
+}
+function musicFreeDurationMs(item){
+  if(!item||typeof item!=="object")return 0;
+  const ms=Number(item.durationMs||item.duration_ms||item.intervalMs||0);
+  if(Number.isFinite(ms)&&ms>0)return ms;
+  const raw=item.durationSeconds??item.duration??item.interval??item.length??0;
+  if(typeof raw==="string"&&raw.includes(":")){
+    const parts=raw.split(":").map(Number);
+    if(parts.length>=2&&parts.every(Number.isFinite))
+      return parts.reduce((total,value)=>total*60+value,0)*1000;
+  }
+  const value=Number(raw);
+  if(!Number.isFinite(value)||value<=0)return 0;
+  return value>10000?value:value*1000;
+}
 function mapMusicFreeItem(item,record){
   if(!item||typeof item!=="object")return null;
-  const id=String(item.id||item.mid||item.musicId||"");
-  const title=String(item.title||item.name||"").trim();
+  const extra=item.extra&&typeof item.extra==="object"?item.extra:{};
+  const id=String(item.id||item.mid||item.musicId||item.music_id||item.songId||
+    item.song_id||item.songmid||item.rid||item.hash||item.url_id||item.urlId||extra.url_id||"");
+  const title=String(item.title||item.name||item.songName||item.song_name||
+    item.trackName||item.musicName||"").trim();
   if(!id||!title)return null;
-  const artist=Array.isArray(item.artist)
-    ?item.artist.map(a=>typeof a==="string"?a:(a&&a.name)||"").filter(Boolean).join(", ")
-    :String(item.artist||item.singer||item.author||"未知歌手");
-  const artwork=String(item.artwork||item.cover||item.coverUrl||item.pic||"");
-  const duration=Number(item.duration||item.durationSeconds||0);
+  const artist=musicFreeArtistText(item);
+  const artwork=String(item.artwork||item.cover||item.coverUrl||item.coverImg||
+    item.coverImgUrl||item.pic||item.picUrl||"");
+  const durationMs=musicFreeDurationMs(item);
+  const pluginItem=Object.assign({},item,{platform:item.platform||record.platform,id:id});
   return{
     uri:"musicfree:"+record.platform+":"+id,id,pluginPlatform:record.platform,
-    pluginItem:Object.assign({},item,{platform:item.platform||record.platform,id:id}),
+    pluginItem,
     providerId:"musicfree:"+record.platform,
     sourceLabel:"插件 · "+(record.name||record.platform),
-    title:title,artist:artist||"未知歌手",
-    album:String(item.album||item.albumName||""),
-    durationMs:duration>0?duration*1000:Number(item.durationMs||0),
-    cover:artwork
+    title,artist:artist||"未知歌手",
+    album:String(item.album||item.albumName||item.album_name||""),
+    durationMs,cover:artwork
   };
 }
 
