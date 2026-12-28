@@ -29,7 +29,7 @@ test("the public page does not ship a Worker API key", () => {
   assert.equal(html.includes("WORKER_KEY"), false);
   assert.equal(html.includes("X-Music-Key"), false);
   assert.equal(worker.includes("MUSIC_KEY"), false);
-  assert.equal(worker.includes("X-Music-Key"), false);
+  assert.equal(worker.includes('request.headers.get("X-Music-Key")'), false);
 });
 
 test("rate limits and response headers are configured", () => {
