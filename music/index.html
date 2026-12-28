@@ -1487,7 +1487,7 @@ function parseLyricsfileYaml(source){
   return lines.length?lines:null;
 }
 const LyricsSource={
-  async get(track){
+  async get(track,signal){
     const artist=(track.artist||"").split(",")[0].trim();
     const title=(track.title||"").replace(/\s*[-–]\s*(remaster.*|.*version)$/i,"").replace(/\s*\((feat|with|ft)\.?[^)]*\)/i,"").trim();
     const dur=track.durationMs?Math.round(track.durationMs/1000):"";
@@ -1501,8 +1501,11 @@ const LyricsSource={
     // Bound every LRCLIB request so one stalled connection cannot block lyric loading.
     // Failures return null, allowing the existing exact-get -> search fallback to continue.
     const requestJson=async url=>{
+      if(signal&&signal.aborted)return null;
       const controller=typeof AbortController==="function"?new AbortController():null;
       const timeout=controller?setTimeout(()=>controller.abort(),8000):null;
+      const onAbort=()=>{if(controller)controller.abort()};
+      if(signal)signal.addEventListener("abort",onAbort,{once:true});
       try{
         const options={headers:{"Accept":"application/json"}};
         if(controller)options.signal=controller.signal;
@@ -1513,6 +1516,7 @@ const LyricsSource={
         return null;
       }finally{
         if(timeout!==null)clearTimeout(timeout);
+        if(signal)signal.removeEventListener("abort",onAbort);
       }
     };
     const getUrl=withDur=>
@@ -2662,24 +2666,28 @@ async function changeVersion(){
   if(!currentTrack)return;
   const rec=getNetEasePlugin();
   if(!rec){toast("网易云插件未启用");return}
-  const key=trackKey(currentTrack);
+  const snapshot=currentTrack;
+  const key=trackKey(snapshot);
   busy("搜索网易云版本…");
   try{
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:15000});
+      [(snapshot.title||"")+" "+(snapshot.artist||""),1,"music"],{timeoutMs:15000});
+    if(!currentTrack||trackKey(currentTrack)!==key)return;
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const ranked=rankMusicFreeCandidates(currentTrack,items.slice(0,60),rec);
+    const ranked=rankMusicFreeCandidates(snapshot,items.slice(0,60),rec);
     const mapped=ranked.filter(entry=>entry.match.accepted).map(entry=>entry.item);
     if(!mapped.length){toast("没有找到歌名和主歌手都足够一致的版本",4200);return}
     const current=(S.match[key]||{}).pluginChoice;
-    openSheet("选择网易云版本",currentTrack.title+" · "+(currentTrack.artist||""),
+    openSheet("选择网易云版本",snapshot.title+" · "+(snapshot.artist||""),
       mapped.map(item=>({
         label:(current&&String(current.id)===String(item.id)?"● ":"○ ")+
           item.artist+" — "+String(item.title||"").slice(0,45),
         fn:async()=>{
+          if(!currentTrack||trackKey(currentTrack)!==key){toast("歌曲已切换，版本选择已取消");return}
           busy("网易云版本加载中…");
           try{
             const fmt=await resolveMusicFreeMedia(item);
+            if(!currentTrack||trackKey(currentTrack)!==key)return;
             S.match[key]=S.match[key]||{candidates:[],idx:0};
             S.match[key].pluginChoice=item;save();
             currentProviderId=item.providerId;currentVideoId=item.uri||item.id;
@@ -2893,14 +2901,17 @@ function updateLyricsTheme(track,cover){
   image.onerror=()=>{if(seq===lyricsThemeSeq)applyLyricsTheme(null)};
   image.src=cover;
 }
+let lyricsController=null;
 async function loadLyrics(track){
+  if(lyricsController)lyricsController.abort();
+  lyricsController=typeof AbortController==="function"?new AbortController():null;
   const key=trackKey(track);lyricsForKey=key;lyricsData=null;lyricIdx=-1;
   $("#lyrics-track-title").textContent=track.title||"—";
   $("#lyrics-track-artist").textContent=track.artist||"—";
   $("#lyrics-body").innerHTML='<div class="lyrics-loading-state" role="status" aria-live="polite"><div class="lyrics-note-icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M12 23V7l15-3v16"/><circle cx="8" cy="24" r="4"/><circle cx="23" cy="21" r="4"/></svg></div><div>正在寻找歌词</div><div class="lyrics-loading-caption">正在匹配这首歌的同步歌词</div></div>';
   let d;
   try{
-    d=await LyricsSource.get(track);
+    d=await LyricsSource.get(track,lyricsController?lyricsController.signal:null);
   }catch(error){
     if(lyricsForKey===key){
       console.warn("[My Music] 歌词请求失败：",error);
