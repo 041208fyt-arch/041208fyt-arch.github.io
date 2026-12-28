@@ -82,12 +82,15 @@ textarea.pill-input{border-radius:16px;resize:vertical;min-height:84px;line-heig
 .track.playing .tt{color:var(--green)}
 .track .dur{color:var(--sub);font-size:13px;flex:none}
 .track .more{flex:none;width:36px;height:44px;display:grid;place-items:center;color:var(--sub);font-size:20px}
-.bars{display:none;align-items:flex-end;gap:2px;height:14px;flex:none}
+.bars{display:none;align-items:center;justify-content:center;gap:2px;width:13px;height:15px;flex:none}
 .track.playing .bars{display:flex}
-.bars i{width:3px;background:var(--green);border-radius:1px;animation:eq 0.9s ease-in-out infinite}
-.bars i:nth-child(1){height:60%}.bars i:nth-child(2){height:100%;animation-delay:.25s}.bars i:nth-child(3){height:45%;animation-delay:.5s}
-@keyframes eq{0%,100%{transform:scaleY(.4)}50%{transform:scaleY(1)}}
+.bars i{display:block;width:2.5px;height:100%;flex:none;background:var(--green);border-radius:999px;transform:scaleY(.24);transform-origin:50% 100%;animation:spotify-eq .92s cubic-bezier(.36,0,.4,1) infinite;will-change:transform}
+.bars i:nth-child(1){height:68%;animation-duration:.78s;animation-delay:-.22s}
+.bars i:nth-child(2){height:100%;animation-duration:.96s;animation-delay:-.48s}
+.bars i:nth-child(3){height:56%;animation-duration:.84s;animation-delay:-.11s}
+@keyframes spotify-eq{0%,100%{transform:scaleY(.22)}18%{transform:scaleY(.82)}38%{transform:scaleY(.44)}62%{transform:scaleY(1)}82%{transform:scaleY(.34)}}
 body.paused .bars i{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.bars i{animation:none;transform:scaleY(.48)}}
 /* playlist view */
 #view-playlist{padding-left:0;padding-right:0}
 .pl-head{padding:calc(var(--safe-t) + 10px) 16px 18px;background:linear-gradient(180deg,var(--plgrad,#3a3a3a),#121212 92%)}
@@ -729,7 +732,7 @@ function save(){
 }
 window.addEventListener("pagehide",flushSave);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){flushSave();
-  try{if(playerState===1&&typeof prematchNextNetease==="function")prematchNextNetease()}catch(e){}}});
+  try{if(playerState===1&&typeof prematchNextTrack==="function")prematchNextTrack()}catch(e){}}});
 let favKeySet=null;const isFav=t=>{if(!favKeySet)favKeySet=new Set(S.favorites.map(trackKey));return favKeySet.has(trackKey(t))};
 function toggleFav(t){const k=trackKey(t);
   if(isFav(t)){S.favorites=S.favorites.filter(f=>trackKey(f)!==k);toast("已取消收藏")}
@@ -2296,8 +2299,19 @@ function updatePreloadIndicator(){
   }
   return out;
 }
+let preResolvedNext=null,prematchSeq=0,prematchController=null,prematchTimer=0;
 function invalidatePreload(){
+  /* Keep a resolved stream only when it belongs to the track that is now
+     becoming active. Clearing the spare element here used to discard the
+     very buffer that the next-track resolver had just prepared. */
+  const keepResolvedNext=!!(preResolvedNext&&currentTrack&&
+    preResolvedNext.key===trackKey(currentTrack)&&preResolvedNext.fmt&&preResolvedNext.fmt.url&&
+    Date.now()-preResolvedNext.at<120000);
+  if(!keepResolvedNext)preResolvedNext=null;
   aheadSeq++;
+  prematchSeq++;
+  if(prematchTimer){clearTimeout(prematchTimer);prematchTimer=0}
+  if(prematchController){try{prematchController.abort()}catch(e){}prematchController=null}
   if(activeNextPrimeCancel)activeNextPrimeCancel("invalidated");
   for(const entry of aheadPending.values()){try{entry.controller.abort()}catch(e){}}
   aheadPending.clear();
@@ -2314,7 +2328,10 @@ function invalidatePreload(){
   aheadCache.clear();preloadDiagnostics.clear();plannedAhead=[];
   if(preloadController){preloadController.abort();preloadController=null}
   preloadState=null;plannedNextIndex=-1;preloadPendingKey="";
-  if(nextAudioEl){try{nextAudioEl.pause();nextAudioEl.muted=false;nextAudioEl.volume=S.volume/100;nextAudioEl.removeAttribute("src");nextAudioEl.load()}catch(e){}}
+  if(nextAudioEl&&!keepResolvedNext){
+    try{nextAudioEl.pause();nextAudioEl.muted=false;nextAudioEl.volume=S.volume/100;
+      nextAudioEl.removeAttribute("src");nextAudioEl.load()}catch(e){}
+  }
   updatePreloadIndicator();
 }
 function computeNextIndex(){
@@ -2609,44 +2626,136 @@ async function resolveAhead(index,seq){
   updatePreloadIndicator();
   return entry.promise;
 }
-/* Resolve only the immediate next track, after the current track starts.
-   This keeps the active song's lookup and first audio bytes highest priority. */
-let preResolvedNext=null,prematchSeq=0;
-async function prematchNextNetease(){
-  const mySeq=++prematchSeq;
+/* Pre-resolve the exact next queue item. Keep the existing NetEase-first
+   matching rules, then prepare the YouTube fallback when NetEase cannot
+   produce an accepted match or a playable stream. */
+function preloadResolvedAudio(record){
+  const fmt=record&&record.fmt;
+  if(!nextAudioEl||!fmt||!fmt.url)return false;
   try{
-    if(localStorage.getItem("mm-src-pri2")==="yt")return;
-    const _ni=planAheadIndices(1)[0];const nt=_ni!=null?queue[_ni]:(queue[qIndex+1]||null);
-    if(!nt)return;
-    const key=trackKey(nt),rec=getNetEasePlugin()||{platform:"worker-only"};
-    const cached=S.match[key]&&S.match[key].pluginChoice;
-    if(cached&&scoreMusicFreeCandidate(nt,cached).accepted){
-      try{const fmt=await resolveMusicFreeMedia(cached);if(mySeq!==prematchSeq)return;
-      preResolvedNext={key,fmt,choice:cached,at:Date.now()};
-      if(nextAudioEl&&fmt&&fmt.url){nextAudioEl.preload="auto";nextAudioEl.src=fmt.url;nextAudioEl.load()}}catch(e){}
-      return}
-    if(cached){delete S.match[key].pluginChoice;save()}
-    const search=await searchNetEaseCandidates(nt,rec,{limit:20,pluginTimeoutMs:7000,pluginTitleTimeoutMs:5000});
-    if(mySeq!==prematchSeq)return;
-    const best=search.candidates[0]||null;
-    if(best){
-      S.match[key]=S.match[key]||{candidates:[],idx:0};
-      S.match[key].pluginChoice=best;save();
-      try{
-        const fmt=await resolveMusicFreeMedia(best);
-        if(mySeq!==prematchSeq)return;
-        preResolvedNext={key,fmt,choice:best,at:Date.now()};
-        if(nextAudioEl&&fmt&&fmt.url){nextAudioEl.preload="auto";nextAudioEl.src=fmt.url;nextAudioEl.load()}
-        console.info("[My Music] 下一首预匹配",{title:nt.title,artist:nt.artist,
-          stages:search.steps,source:fmt.source||"unknown"});
-      }catch(error){
-        console.info("[My Music] 下一首预取链失败",{title:nt.title,
-          stages:search.steps,error:String(error&&error.message||error)});
-      }
-    }else{
-      console.info("[My Music] 下一首未匹配",{title:nt.title,artist:nt.artist,stages:search.steps});
+    nextAudioEl.preload="auto";
+    const wanted=String(fmt.url);
+    if(nextAudioEl.currentSrc!==wanted&&nextAudioEl.src!==wanted){
+      nextAudioEl.src=wanted;
+      nextAudioEl.load();
     }
-  }catch(error){console.warn("prematchNextNetease failed",error)}
+    return true;
+  }catch(error){
+    console.warn("[My Music] 下一首音频预加载失败",error);
+    return false;
+  }
+}
+async function resolveYoutubeBackup(track,signal=null){
+  let backup,workerError=null;
+  try{
+    backup=await workerResolve(track,signal);
+  }catch(error){
+    workerError=error;
+    const query=((track&&track.title)||"")+" "+((track&&track.artist)||"")+" official audio";
+    const vids=await YouTubeSource.search(query.trim(),null,{signal});
+    if(!vids||!vids.length)throw workerError;
+    backup={videoId:vids[0].videoId};
+  }
+  if(!backup||!backup.videoId)throw workerError||new Error("YouTube 没有匹配到可用版本");
+  let fmt=backup.formats?seedWorkerFormat(backup.videoId,backup.formats):null;
+  if(!fmt)fmt=await YouTubeSource.audioFormat(backup.videoId,{signal});
+  if(!fmt||!fmt.url)throw new Error("YouTube 备用音频格式解析失败");
+  return{videoId:backup.videoId,fmt};
+}
+async function prematchNextTrack(){
+  if(prematchTimer){clearTimeout(prematchTimer);prematchTimer=0}
+  if(prematchController){try{prematchController.abort()}catch(e){}}
+  const controller=new AbortController();
+  prematchController=controller;
+  const mySeq=++prematchSeq;
+  const signal=controller.signal;
+  let nt=null,key="",neteaseError=null,searchSteps=[];
+  try{
+    const nextQueueIndex=planAheadIndices(1)[0];
+    nt=nextQueueIndex!=null?queue[nextQueueIndex]:(queue[qIndex+1]||null);
+    if(!nt)return;
+    key=trackKey(nt);
+    if(preResolvedNext&&preResolvedNext.key===key&&
+       Date.now()-preResolvedNext.at<120000&&preResolvedNext.fmt&&preResolvedNext.fmt.url){
+      preloadResolvedAudio(preResolvedNext);
+      return;
+    }
+
+    /* Phase 1: NetEase / MusicFree. Candidate scoring and acceptance are
+       unchanged; this only moves the existing lookup and stream resolution
+       ahead of the actual track transition. */
+    try{
+      const rec=getNetEasePlugin()||{platform:"worker-only"};
+      const saved=S.match[key]&&S.match[key].pluginChoice;
+      let choices=[];
+      if(saved&&saved.pluginPlatform===rec.platform&&scoreMusicFreeCandidate(nt,saved).accepted){
+        choices=[saved];
+      }else{
+        if(saved){delete S.match[key].pluginChoice;save()}
+        if(String(nt.providerId||"")==="musicfree:"+rec.platform&&nt.pluginPlatform===rec.platform){
+          choices=[nt];
+        }else{
+          const search=await searchNetEaseCandidates(nt,rec,{
+            signal,limit:20,pluginTimeoutMs:7000,pluginTitleTimeoutMs:5000
+          });
+          if(mySeq!==prematchSeq||signal.aborted)return;
+          choices=(search.candidates||[]).slice(0,4);
+          searchSteps=search.steps||[];
+        }
+      }
+      if(!choices.length)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
+      let choice=null,fmt=null,lastError=null;
+      for(const attempt of choices){
+        try{
+          fmt=await resolveMusicFreeMedia(attempt,signal);
+          if(mySeq!==prematchSeq||signal.aborted)return;
+          choice=attempt;
+          break;
+        }catch(error){
+          lastError=error;
+          if(mySeq!==prematchSeq||signal.aborted)return;
+        }
+      }
+      if(!fmt||!choice)throw lastError||new Error("网易云播放链接解析失败");
+      S.match[key]=S.match[key]||{candidates:[],idx:0};
+      S.match[key].pluginChoice=choice;
+      save();
+      preResolvedNext={key,provider:"netease",fmt,choice,at:Date.now(),diag:fmt.diag||null};
+      preloadResolvedAudio(preResolvedNext);
+      console.info("[My Music] 下一首网易云预匹配成功",{
+        title:nt.title,artist:nt.artist,stages:searchSteps,source:fmt.source||"unknown"
+      });
+      return;
+    }catch(error){
+      if(mySeq!==prematchSeq||signal.aborted)return;
+      neteaseError=error;
+      console.info("[My Music] 下一首网易云预匹配失败，尝试 YouTube",{
+        title:nt.title,error:String(error&&error.message||error)
+      });
+    }
+
+    /* Phase 2: use the same Worker -> YouTube search fallback as playback,
+       and resolve the audio-only format before the current song ends. */
+    const backup=await resolveYoutubeBackup(nt,signal);
+    if(mySeq!==prematchSeq||signal.aborted)return;
+    preResolvedNext={
+      key,provider:"youtube",videoId:backup.videoId,fmt:backup.fmt,
+      at:Date.now(),diag:backup.fmt.diag||null
+    };
+    preloadResolvedAudio(preResolvedNext);
+    console.info("[My Music] 下一首 YouTube 预匹配成功",{
+      title:nt.title,artist:nt.artist,videoId:backup.videoId
+    });
+  }catch(error){
+    if(mySeq!==prematchSeq||signal.aborted)return;
+    console.warn("[My Music] 下一首双音源预匹配失败",{
+      title:nt&&nt.title||"",neteaseError:String(neteaseError&&neteaseError.message||neteaseError||""),
+      youtubeError:String(error&&error.message||error)
+    });
+  }finally{
+    if(prematchController===controller)prematchController=null;
+    updatePreloadIndicator();
+  }
 }
 function preloadNextTrack(){
   /* Freeze the exact upcoming item from the queue order before doing network work.
@@ -2654,7 +2763,10 @@ function preloadNextTrack(){
   plannedAhead=planAheadIndices(1);
   plannedNextIndex=plannedAhead.length?plannedAhead[0]:-1;
   updatePreloadIndicator();
-  if(plannedNextIndex>=0)setTimeout(prematchNextNetease,180);
+  if(prematchTimer){clearTimeout(prematchTimer);prematchTimer=0}
+  if(plannedNextIndex>=0)prematchTimer=setTimeout(()=>{
+    prematchTimer=0;prematchNextTrack();
+  },180);
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
@@ -2692,6 +2804,23 @@ async function playAt(index,{fromHistory=false}={}){
 
   const rec=getNetEasePlugin()||{platform:"worker-only"};
   try{
+    const aheadRecord=preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&
+      Date.now()-preResolvedNext.at<120000?preResolvedNext:null;
+    if(aheadRecord&&aheadRecord.provider==="youtube"){
+      preResolvedNext=null;
+      const preparedEl=nextAudioEl&&
+        (nextAudioEl.currentSrc===aheadRecord.fmt.url||nextAudioEl.src===aheadRecord.fmt.url)?nextAudioEl:null;
+      const preparedBuffered=!!(preparedEl&&preparedEl.readyState>=2&&
+        preparedEl.buffered.length>0&&preparedEl.buffered.end(preparedEl.buffered.length-1)>0);
+      currentProviderId="youtube";currentVideoId=aheadRecord.videoId;
+      diagSteps.push({stage:"youtube-pre-resolved-cache",status:"hit",
+        ageMs:Date.now()-aheadRecord.at,buffered:preparedBuffered});
+      diagAwaitingAudio=true;activePlaybackDiag.waiting=true;activePlaybackDiag.source="youtube";
+      startAudio(aheadRecord.fmt,aheadRecord.videoId,0,preparedEl,preparedBuffered,aheadRecord.diag||null);
+      return;
+    }
+    if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&
+       Date.now()-preResolvedNext.at>=120000)preResolvedNext=null;
     let choice=null;
     const cacheEntry=S.match[trackKey(currentTrack)];
     const saved=cacheEntry&&cacheEntry.pluginChoice;
@@ -2721,7 +2850,7 @@ async function playAt(index,{fromHistory=false}={}){
     }
     if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
     let fmt=null,preResolvedRecord=null;
-    if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)){
+    if(preResolvedNext&&preResolvedNext.provider!=="youtube"&&preResolvedNext.key===trackKey(currentTrack)){
       const ageMs=Date.now()-preResolvedNext.at;
       if(ageMs<120000){
         preResolvedRecord=preResolvedNext;
@@ -2774,22 +2903,12 @@ async function playAt(index,{fromHistory=false}={}){
     diagSteps.push({stage:"netease-failed",error:String(error&&error.message||error)});
     try{
       setTrackLoading(true,"网易云不可用，正在切换 YouTube 备用音源…");
-      let backup;
-      try{backup=await workerResolve(currentTrack,controller.signal)}
-      catch(workerError){
-        const vids=await YouTubeSource.search((currentTrack.title||"")+" "+(currentTrack.artist||"")+" official audio",null,{signal:controller.signal});
-        if(!vids||!vids.length)throw workerError;
-        backup={videoId:vids[0].videoId};
-      }
-      if(seq!==matchSeq||controller.signal.aborted)return;
-      let backupFormat=backup.formats?seedWorkerFormat(backup.videoId,backup.formats):null;
-      if(!backupFormat)backupFormat=await YouTubeSource.audioFormat(backup.videoId,{signal:controller.signal});
-      if(!backupFormat||!backupFormat.url)throw new Error("YouTube 备用音频格式解析失败");
+      const backup=await resolveYoutubeBackup(currentTrack,controller.signal);
       if(seq!==matchSeq||controller.signal.aborted)return;
       currentProviderId="youtube";currentVideoId=backup.videoId;
       diagSteps.push({stage:"youtube-fallback",reason:String(error&&error.message||error)});
       diagAwaitingAudio=true;activePlaybackDiag.waiting=true;activePlaybackDiag.source="youtube";
-      startAudio(backupFormat,backup.videoId,0);
+      startAudio(backup.fmt,backup.videoId,0);
       toast("网易云失败："+(error&&error.message||error)+"；已切换 YouTube",6000);
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
