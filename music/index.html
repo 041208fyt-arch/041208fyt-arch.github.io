@@ -1256,7 +1256,8 @@ function normalizeMusicMatchTitle(value){
     .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s+.+$/ig,"")
     .replace(/\s*\((?:official|audio|lyrics?)\)/ig,"")
     .replace(/\s*[\[(（【](?:explicit|clean|remaster(?:ed)?|deluxe|bonus track)[\])）】]\s*/ig,"")
-    .replace(/\s*[-–—]\s*(?:explicit|clean|remaster(?:ed)?(?:\s+\d{4})?)\s*$/ig,""));
+    .replace(/\s*[-–—]\s*(?:explicit|clean|remaster(?:ed)?(?:\s+\d{4})?)\s*$/ig,"")
+    .replace(/\s*[\[(（【](?:网易|酷我|audius|b站|qq|咪咕)[\])）】]\s*$/ig,""));
 }
 function splitMusicMatchArtists(value){
   const source=Array.isArray(value)?value:[value];
