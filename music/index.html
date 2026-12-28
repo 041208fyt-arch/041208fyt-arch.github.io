@@ -1740,11 +1740,52 @@ function loadYT(){
   window.onYouTubeIframeAPIReady=()=>{ytScriptLoading=false;createPlayer()};
   document.head.appendChild(tag);
 }
+function enforceNormalAudioPitch(el,reason="init"){
+  if(!el)return;
+  try{
+    if(Math.abs(Number(el.defaultPlaybackRate||1)-1)>.0001)el.defaultPlaybackRate=1;
+    if(Math.abs(Number(el.playbackRate||1)-1)>.0001)el.playbackRate=1;
+    if("preservesPitch" in el)el.preservesPitch=true;
+    else if("webkitPreservesPitch" in el)el.webkitPreservesPitch=true;
+    else if("mozPreservesPitch" in el)el.mozPreservesPitch=true;
+    el.dataset.mmPitchGuard="1";
+    el.dataset.mmPitchGuardReason=reason;
+  }catch(error){
+    el.dataset.mmPitchGuardError=String(error&&error.message||error).slice(0,100);
+  }
+}
+function recordAudioPitchDiagnostic(el,eventType){
+  if(!el)return;
+  const entry={
+    at:Date.now(),event:eventType,playbackRate:Number(el.playbackRate)||1,
+    defaultPlaybackRate:Number(el.defaultPlaybackRate)||1,
+    preservesPitch:("preservesPitch" in el)?!!el.preservesPitch:
+      (("webkitPreservesPitch" in el)?!!el.webkitPreservesPitch:null),
+    readyState:el.readyState,networkState:el.networkState,
+    currentTime:Number(el.currentTime)||0,duration:Number(el.duration)||0,
+    currentSrc:String(el.currentSrc||el.src||"").slice(0,180)
+  };
+  const log=window.__MM_AUDIO_DIAGNOSTICS__||(window.__MM_AUDIO_DIAGNOSTICS__=[]);
+  log.push(entry);if(log.length>40)log.splice(0,log.length-40);
+}
 function bindAudioEvents(el){
   if(!el||el.dataset.bound)return;
   el.dataset.bound="1";el.volume=S.volume/100;
+  enforceNormalAudioPitch(el,"bind");
+  el.addEventListener("ratechange",()=>{
+    if(Math.abs(Number(el.playbackRate||1)-1)>.0001){
+      recordAudioPitchDiagnostic(el,"unexpected-ratechange");
+      enforceNormalAudioPitch(el,"ratechange-recovery");
+    }
+  });
+  el.addEventListener("loadedmetadata",()=>{
+    enforceNormalAudioPitch(el,"loadedmetadata");
+    recordAudioPitchDiagnostic(el,"loadedmetadata");
+  });
   el.addEventListener("playing",()=>{
     if(isCurrentAudioEvent(el)){
+      enforceNormalAudioPitch(el,"playing");
+      recordAudioPitchDiagnostic(el,"playing");
       audioUnlockedEls.add(el);
       if(currentSwitchDiag&&currentSwitchDiag.el===el){
         const diag=currentSwitchDiag.diag;
@@ -1765,11 +1806,13 @@ function bindAudioEvents(el){
   });
   el.addEventListener("waiting",()=>{
     if(isCurrentAudioEvent(el)){
+      recordAudioPitchDiagnostic(el,"waiting");
       setTrackLoading(true,"音频缓冲中…");armPlaybackWatchdog("audio",currentVideoId);
     }
   });
   el.addEventListener("stalled",()=>{
     if(isCurrentAudioEvent(el)){
+      recordAudioPitchDiagnostic(el,"stalled");
       setTrackLoading(true,"网络较慢，正在继续缓冲…");armPlaybackWatchdog("audio",currentVideoId);
     }
   });
@@ -1797,6 +1840,7 @@ function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=nu
   }
   playMode="audio";currentVideoId=id;
   currentSwitchDiag=preloadDiag?{diag:preloadDiag,el:audioEl,startedAt:preloadDiag.cutoverStartedAt||Date.now()}:null;
+  enforceNormalAudioPitch(audioEl,"startAudio");
   audioEl.muted=false;audioEl.volume=S.volume/100;
   if(preEl&&startAt===0&&audioEl.currentTime>0.05){
     try{audioEl.currentTime=0}catch(e){}
