@@ -283,7 +283,7 @@ body.paused .bars i{animation-play-state:paused}
   #panel-lyrics,.lyrics-back,#panel-lyrics .lyric-line{transition:none}
   #panel-lyrics .lyrics-scroll{scroll-behavior:auto}
 }
-.q-row{display:flex;align-items:center;gap:10px;padding:8px 0}
+.q-row{height:58px;min-height:58px;display:flex;align-items:center;gap:10px;padding:8px 0}
 .q-row img{width:42px;height:42px;border-radius:4px;object-fit:cover;background:var(--card)}
 .q-row .meta{flex:1;min-width:0}
 .q-row .tt{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -3573,17 +3573,16 @@ function bindQueueDrag(body){
     pendingTouch=null;
   };
   const animateRowsAround=mutate=>{
-    const viewport=body.getBoundingClientRect();
-    const rows=[...body.querySelectorAll(".q-row")].filter(row=>{
-      if(row.classList.contains("queue-source-placeholder"))return false;
-      const rect=row.getBoundingClientRect();
-      return rect.bottom>=viewport.top&&rect.top<=viewport.bottom;
-    });
+    const allRows=body.querySelectorAll(".q-row");
+    const first=Math.max(0,Math.floor(body.scrollTop/58)-1);
+    const last=Math.min(allRows.length,Math.ceil((body.scrollTop+body.clientHeight)/58)+1);
+    const rows=Array.from(allRows).slice(first,last)
+      .filter(row=>!row.classList.contains("queue-source-placeholder"));
     const before=new Map(rows.map(row=>[row,row.getBoundingClientRect().top]));
     mutate();
     rows.forEach(row=>{
-      const first=before.get(row);if(!Number.isFinite(first)||!row.isConnected)return;
-      const delta=first-row.getBoundingClientRect().top;
+      const firstTop=before.get(row);if(!Number.isFinite(firstTop)||!row.isConnected)return;
+      const delta=firstTop-row.getBoundingClientRect().top;
       if(Math.abs(delta)<1||typeof row.animate!=="function")return;
       try{
         row.getAnimations().forEach(animation=>animation.cancel());
@@ -3645,10 +3644,21 @@ function bindQueueDrag(body){
   const reorderAtY=clientY=>{
     if(!activeDrag)return;
     const moving=activeDrag.row;
-    const rows=[...body.querySelectorAll(".q-row")].filter(row=>row!==moving);
-    const before=rows.find(row=>clientY<row.getBoundingClientRect().top+row.getBoundingClientRect().height/2);
+    const rows=body.querySelectorAll(".q-row");
+    const movingIndex=Array.prototype.indexOf.call(rows,moving);
+    if(movingIndex<0)return;
+    const bounds=body.getBoundingClientRect();
+    const contentY=Math.max(0,clientY-bounds.top+body.scrollTop);
+    const slot=Math.max(0,Math.min(rows.length,Math.floor(contentY/58)));
+    const insertionSlot=slot+((contentY%58)>=29?1:0);
+    // Hovering over the placeholder itself should not make the item jump.
+    if(insertionSlot===movingIndex||insertionSlot===movingIndex+1)return;
+    const remainingIndex=insertionSlot-(insertionSlot>movingIndex?1:0);
+    const before=remainingIndex<=0?rows[movingIndex===0?1:0]:
+      (remainingIndex>=rows.length-1?null:
+        rows[remainingIndex<movingIndex?remainingIndex:remainingIndex+1]);
     animateRowsAround(()=>{
-      if(before){if(moving.nextElementSibling!==before)body.insertBefore(moving,before)}
+      if(before){if(before!==moving&&moving.nextElementSibling!==before)body.insertBefore(moving,before)}
       else if(body.lastElementChild!==moving)body.appendChild(moving);
     });
   };
