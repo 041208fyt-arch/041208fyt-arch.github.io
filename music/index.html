@@ -2630,16 +2630,26 @@ async function playAt(index,{fromHistory=false}={}){
     if(seq!==matchSeq||controller.signal.aborted)return;
     try{
       setTrackLoading(true,"网易云不可用，正在切换 YouTube 备用音源…");
-      let backup;
-      try{backup=await workerResolve(currentTrack,controller.signal)}
-      catch(workerError){
+      let backup,backupFormat=null;
+      try{
+        backup=await workerResolve(currentTrack,controller.signal);
+        backupFormat=seedWorkerFormat(backup.videoId,backup.formats);
+      }catch(workerError){
         const vids=await YouTubeSource.search((currentTrack.title||"")+" "+(currentTrack.artist||"")+" official audio",null,{signal:controller.signal});
-        if(!vids||!vids.length)throw workerError;
-        backup={videoId:vids[0].videoId};
+        const first=Array.isArray(vids)?vids.find(v=>v&&v.videoId):null;
+        if(!first)throw workerError;
+        backup={videoId:first.videoId};
       }
       if(seq!==matchSeq||controller.signal.aborted)return;
+      // The legacy playVideoId() intentionally re-enters playAt() for old queue IDs.
+      // Fallback playback must resolve an audio stream and start it directly.
+      if(!backupFormat){
+        backupFormat=await YouTubeSource.audioFormat(backup.videoId,{signal:controller.signal});
+      }
+      if(!backupFormat||!backupFormat.url)throw new Error("YouTube 备用音频格式解析失败");
+      if(seq!==matchSeq||controller.signal.aborted)return;
       currentProviderId="youtube";currentVideoId=backup.videoId;
-      playVideoId(backup.videoId);
+      startAudio(backupFormat,backup.videoId,0);
       toast("网易云不可用，已切换 YouTube 备用音源",4500);
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
