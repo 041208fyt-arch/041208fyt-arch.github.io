@@ -293,13 +293,36 @@ body.paused .bars i{animation-play-state:paused}
   width:44px;height:52px;display:grid;place-items:center;flex:none;color:rgba(255,255,255,.7);
   border-radius:8px;touch-action:none;user-select:none;-webkit-user-select:none;
   -webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;cursor:grab;
+  transition:color .16s,background .16s,transform .16s;
 }
 #queue-body{overscroll-behavior:contain}
 #queue-body.drag-active{user-select:none;-webkit-user-select:none}
-#queue-body.drag-active .q-row{transition:none!important}
 .q-drag-handle svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .q-drag-handle:active{color:#fff;cursor:grabbing}
-.q-row.dragging{opacity:.62;background:rgba(255,255,255,.09);border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.32)}
+.q-row.queue-source-placeholder{
+  opacity:.13;background:rgba(255,255,255,.035);border:1px dashed rgba(255,255,255,.16);
+  border-radius:12px;transition:none!important;
+}
+.q-row-floating{
+  position:fixed!important;z-index:9999!important;display:flex!important;pointer-events:none!important;
+  margin:0!important;overflow:hidden;border:1px solid rgba(255,255,255,.12);border-radius:13px;
+  background:linear-gradient(145deg,#303030,#242424)!important;
+  box-shadow:0 12px 30px rgba(0,0,0,.26);
+  opacity:.96;transform:translate3d(0,0,0) scale(.965);transform-origin:center center;
+  transition:transform 190ms cubic-bezier(.2,.8,.2,1),box-shadow 190ms ease,opacity 150ms ease;
+  will-change:transform,left,top;
+}
+.q-row-floating.is-lifted{
+  opacity:1;transform:translate3d(0,-4px,0) scale(1.035);
+  box-shadow:0 24px 58px rgba(0,0,0,.58),0 5px 16px rgba(0,0,0,.28);
+  border-color:rgba(255,255,255,.2);
+}
+.q-row-floating .q-drag-handle{color:#fff}
+.q-row-floating.is-dropping{
+  transition:left 180ms cubic-bezier(.2,.8,.2,1),top 180ms cubic-bezier(.2,.8,.2,1),
+    transform 180ms cubic-bezier(.2,.8,.2,1),opacity 180ms ease;
+}
+.q-row-placeholder-motion{pointer-events:none}
 /* sheet + toast + spinner */
 #sheet-mask{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:80;opacity:0;pointer-events:none;transition:opacity .25s}
 #sheet-mask.on{opacity:1;pointer-events:auto}
@@ -398,7 +421,17 @@ summary{color:var(--sub2);font-size:14px;font-weight:600;cursor:pointer;padding:
 .tab.on svg{filter:drop-shadow(0 0 7px rgba(255,255,255,.14))}
 #np-cover-wrap{border-radius:12px}
 #np-play{box-shadow:0 7px 24px rgba(0,0,0,.28)}
-.pl-search-wrap{position:relative;margin:0 16px 8px}
+.pl-tools-row{display:flex;align-items:center;gap:8px;margin:0 16px 8px}
+.pl-search-wrap{position:relative;flex:1;min-width:0;margin:0}
+.pl-sort-btn{
+  flex:none;height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  padding:0 11px;border:1px solid rgba(255,255,255,.08);border-radius:9px;
+  background:#252525;color:rgba(255,255,255,.78);font-size:12px;font-weight:650;
+  white-space:nowrap;transition:background .16s,border-color .16s,color .16s;
+}
+.pl-sort-btn:active{background:#343434;border-color:rgba(255,255,255,.2);color:#fff}
+.pl-sort-btn svg{width:17px;height:17px;flex:none}
+.pl-sort-btn .sort-current{color:#fff}
 .pl-search-icon{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:18px;height:18px;color:rgba(255,255,255,.5);pointer-events:none}
 #pl-search{width:100%;height:44px;border:1px solid rgba(255,255,255,.07);border-radius:9px;background:#252525;color:#fff;padding:0 42px;font:inherit;font-size:14px;outline:none;appearance:none;-webkit-appearance:none}
 #pl-search::placeholder{color:rgba(255,255,255,.46)}
@@ -1174,13 +1207,14 @@ function normalizeMusicMatchText(value){
 function normalizeMusicMatchTitle(value){
   return normalizeMusicMatchText(String(value||"")
     .replace(/\s*\((?:feat(?:uring)?|ft|with)\.?[^)]*\)/ig,"")
-    .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s+.+$/ig,""));
+    .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s+.+$/ig,"")
+    .replace(/\s*\((?:official|audio|lyrics?)\)/ig,""));
 }
 function splitMusicMatchArtists(value){
   const source=Array.isArray(value)?value:[value];
   return source.flatMap(part=>{
     const raw=part&&typeof part==="object"?(part.name||part.artistName||""):part;
-    return String(raw||"").split(/\s*(?:,|，|、|&|;|\+)\s*|\s+(?:feat(?:uring)?|ft\.?|with)\s+/i);
+    return String(raw||"").split(/\s*(?:,|，|、|&|;|\+|\/|＆)\s*|\s+(?:feat(?:uring)?\.?|ft\.?|with|and)\s+/i);
   }).map(normalizeMusicMatchText).filter(name=>name&&name!=="unknownartist"&&name!=="未知歌手");
 }
 function musicTitleSimilarity(a,b){
@@ -1199,38 +1233,74 @@ function musicTitleSimilarity(a,b){
   const tokenScore=common/Math.max(1,Math.max(ta.size,tb.size));
   return Math.max(dice,tokenScore);
 }
+function musicArtistSimilarity(a,b){
+  if(!a||!b)return 0;
+  if(a===b)return 1;
+  const shorter=a.length<=b.length?a:b,longer=a.length>b.length?a:b;
+  if(shorter.length>=4&&longer.includes(shorter)&&shorter.length/longer.length>=.72)return .9;
+  return musicTitleSimilarity(a,b);
+}
+function matchMusicArtists(wantedArtists,candidateArtists){
+  const pairs=[];
+  wantedArtists.forEach((wanted,index)=>{
+    candidateArtists.forEach(candidate=>{
+      const similarity=musicArtistSimilarity(wanted,candidate);
+      if(similarity>=.72)pairs.push({wanted,candidate,index,similarity});
+    });
+  });
+  pairs.sort((a,b)=>b.similarity-a.similarity);
+  const usedWanted=new Set(),usedCandidate=new Set(),matches=[];
+  for(const pair of pairs){
+    if(usedWanted.has(pair.index)||usedCandidate.has(pair.candidate))continue;
+    usedWanted.add(pair.index);usedCandidate.add(pair.candidate);matches.push(pair);
+  }
+  return matches;
+}
 function scoreMusicFreeCandidate(wanted,candidate){
   const wantedTitle=normalizeMusicMatchTitle(wanted&&wanted.title);
   const candidateTitle=normalizeMusicMatchTitle(candidate&&candidate.title);
   const titleSimilarity=musicTitleSimilarity(wantedTitle,candidateTitle);
   const wantedArtists=splitMusicMatchArtists(wanted&&wanted.artist);
   const candidateArtists=splitMusicMatchArtists(candidate&&candidate.artist);
-  const primaryArtist=wantedArtists[0]||"";
-  const primaryArtistMatch=!!primaryArtist&&candidateArtists.includes(primaryArtist);
-  const overlap=wantedArtists.filter(name=>candidateArtists.includes(name)).length;
-  let score=titleSimilarity===1?75:titleSimilarity>=.9?62:titleSimilarity>=.82?48:titleSimilarity>=.7?25:0;
-  if(primaryArtistMatch)score+=68;
-  else if(primaryArtist)score-=100;
-  if(wantedArtists.length>1)score+=Math.max(0,overlap-1)*10;
-  if(wantedArtists.length>1&&overlap===wantedArtists.length)score+=8;
+  const artistMatches=matchMusicArtists(wantedArtists,candidateArtists);
+  const primaryArtistSimilarity=wantedArtists.length
+    ?Math.max(0,...candidateArtists.map(name=>musicArtistSimilarity(wantedArtists[0],name))):0;
+  const primaryArtistMatch=primaryArtistSimilarity>=.72;
+  const artistOverlap=artistMatches.length;
+  const artistOverlapRatio=wantedArtists.length?artistOverlap/wantedArtists.length:0;
+
+  let score=titleSimilarity===1?78:titleSimilarity>=.94?70:titleSimilarity>=.88?64:
+    titleSimilarity>=.82?56:titleSimilarity>=.76?43:titleSimilarity>=.7?24:0;
+  if(primaryArtistSimilarity>=.9)score+=42;
+  else if(primaryArtistSimilarity>=.82)score+=36;
+  else if(primaryArtistSimilarity>=.72)score+=29;
+  // Partial overlap is valid evidence: a plugin may omit one of the featured artists.
+  score+=artistMatches.filter(match=>match.index!==0).length*18;
+  if(artistOverlap>0&&artistOverlapRatio>=.5)score+=8;
+  if(wantedArtists.length>1&&artistOverlap===wantedArtists.length)score+=7;
+  if(wantedArtists.length&&artistOverlap===0)score-=82;
+
   const wantedDuration=Number(wanted&&wanted.durationMs)||0;
   const candidateDuration=Number(candidate&&candidate.durationMs)||0;
   const durationDiff=wantedDuration&&candidateDuration?Math.abs(wantedDuration-candidateDuration)/1000:null;
   if(durationDiff!==null){
-    if(durationDiff<=3)score+=20;
-    else if(durationDiff<=8)score+=14;
+    if(durationDiff<=3)score+=18;
+    else if(durationDiff<=8)score+=13;
     else if(durationDiff<=15)score+=6;
-    else if(durationDiff>25)score-=25;
+    else if(durationDiff>25)score-=22;
   }
   const versionFlags=/\b(live|remix|acoustic|instrumental|karaoke|nightcore|slowed|sped\s*up|radio\s*edit|demo)\b|现场|混音|伴奏|翻唱|加速|降速/i;
   const wantedVersion=(String(wanted&&wanted.title||"")+" "+String(wanted&&wanted.album||"")).match(versionFlags);
   const candidateVersion=(String(candidate&&candidate.title||"")+" "+String(candidate&&candidate.album||"")).match(versionFlags);
   if(candidateVersion&&!wantedVersion)score-=32;
-  const titlePass=titleSimilarity>=.82;
-  const artistPass=primaryArtist?primaryArtistMatch:
-    (!wantedArtists.length&&titleSimilarity===1&&durationDiff!==null&&durationDiff<=8);
-  const accepted=titlePass&&artistPass&&score>=112;
-  return{score,titleSimilarity,primaryArtistMatch,artistOverlap:overlap,durationDiff,accepted};
+
+  const titlePass=titleSimilarity>=.80;
+  const artistPass=wantedArtists.length?artistOverlap>0:
+    (titleSimilarity>=.95&&durationDiff!==null&&durationDiff<=5);
+  const accepted=titlePass&&artistPass&&score>=(durationDiff===null?91:98);
+  return{score,titleSimilarity,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
+    artistOverlapRatio,matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
+    durationDiff,accepted};
 }
 function rankMusicFreeCandidates(wanted,items,record){
   return (Array.isArray(items)?items:[])
@@ -2774,6 +2844,91 @@ setInterval(()=>{
 /* ============ UI ============ */
 let curView="home",curPlaylistId=null,searchTracks=[],searchSeq=0,searchController=null,playlistSearchTerm="";
 let playlistOpenSeq=0,playlistChunkState=null,playlistChunkObserver=null;
+let playlistSortPrefs={};
+try{playlistSortPrefs=JSON.parse(localStorage.getItem("mm-playlist-sort-v1")||"{}")||{}}catch(error){playlistSortPrefs={}}
+const playlistSortOptions=[
+  {key:"custom",label:"自定义顺序"},
+  {key:"title",label:"歌曲名称"},
+  {key:"artist",label:"艺人"},
+  {key:"album",label:"专辑"},
+  {key:"duration",label:"时长"}
+];
+function getPlaylistSort(id){
+  const value=playlistSortPrefs[id];
+  return value&&playlistSortOptions.some(option=>option.key===value.key)
+    ?{key:value.key,desc:!!value.desc}:{key:"custom",desc:false};
+}
+function playlistHasAddedDates(p){
+  return Array.isArray(p.tracks)&&p.tracks.length>0&&p.tracks.every(track=>
+    track&&(track.addedAt||track.added_at||track.dateAdded||track.date_added));
+}
+function availablePlaylistSortOptions(p){
+  return playlistHasAddedDates(p)?[{key:"added",label:"最近添加"},...playlistSortOptions]:playlistSortOptions;
+}
+function setPlaylistSort(id,key){
+  const current=getPlaylistSort(id);
+  const next=key===current.key&&key!=="custom"
+    ?{key,desc:!current.desc}:{key,desc:key==="added"};
+  playlistSortPrefs[id]=next;
+  try{localStorage.setItem("mm-playlist-sort-v1",JSON.stringify(playlistSortPrefs))}catch(error){}
+  return next;
+}
+function sortedPlaylistTracks(p){
+  const setting=getPlaylistSort(p.id),tracks=(p.tracks||[]).map((track,index)=>({track,index}));
+  if(setting.key==="custom")return tracks.map(entry=>entry.track);
+  const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+  const compare=(a,b)=>{
+    let result=0;
+    if(setting.key==="title")result=collator.compare(a.track.title||"",b.track.title||"");
+    else if(setting.key==="artist")result=collator.compare(a.track.artist||"",b.track.artist||"");
+    else if(setting.key==="album")result=collator.compare(a.track.album||"",b.track.album||"");
+    else if(setting.key==="duration")result=(Number(a.track.durationMs)||0)-(Number(b.track.durationMs)||0);
+    else if(setting.key==="added"){
+      const getDate=t=>new Date(t.addedAt||t.added_at||t.dateAdded||t.date_added||0).getTime()||0;
+      result=getDate(a.track)-getDate(b.track);
+    }
+    return (setting.desc?-1:1)*result||a.index-b.index;
+  };
+  return tracks.sort(compare).map(entry=>entry.track);
+}
+function playlistSortLabel(id){
+  const setting=getPlaylistSort(id);
+  const option=playlistSortOptions.concat({key:"added",label:"最近添加"})
+    .find(item=>item.key===setting.key)||playlistSortOptions[0];
+  return setting.key==="custom"?"自定义":option.label+(setting.desc?" ↓":" ↑");
+}
+function syncActiveQueueToPlaylistSort(p){
+  if(!currentTrack||queue.length!==p.tracks.length)return;
+  const oldKeys=queue.map(trackKey).sort(),playlistKeys=p.tracks.map(trackKey).sort();
+  if(oldKeys.length!==playlistKeys.length||oldKeys.some((key,index)=>key!==playlistKeys[index]))return;
+  const oldQueue=queue.slice();
+  const playedTracks=[...playedSet].map(index=>oldQueue[index]).filter(Boolean);
+  const historyTracks=history.map(index=>oldQueue[index]).filter(Boolean);
+  const nextQueue=sortedPlaylistTracks(p),newIndex=new Map(nextQueue.map((track,index)=>[track,index]));
+  queue=nextQueue;
+  qIndex=Math.max(0,newIndex.get(currentTrack)??0);
+  playedSet=new Set(playedTracks.map(track=>newIndex.get(track)).filter(Number.isInteger));
+  playedSet.add(qIndex);
+  history=historyTracks.map(track=>newIndex.get(track)).filter(Number.isInteger);
+  if(!history.length)history=[qIndex];
+  invalidatePreload();saveLast();renderQueue();
+  if(playerState===1)preloadNextTrack();
+}
+function openPlaylistSortMenu(p){
+  const current=getPlaylistSort(p.id);
+  openSheet("排序方式","再次点选当前方式可切换升序 / 降序；自定义顺序保留歌单原始排列。",
+    availablePlaylistSortOptions(p).map(option=>({
+      label:(current.key===option.key?"✓ ":"")+option.label+
+        (current.key===option.key&&option.key!=="custom"?(current.desc?" ↓":" ↑"):""),
+      fn:()=>{
+        setPlaylistSort(p.id,option.key);
+        const button=$("#pl-sort-btn");
+        if(button)button.querySelector(".sort-current").textContent=playlistSortLabel(p.id);
+        syncActiveQueueToPlaylistSort(p);
+        renderPlaylistTrackList(p,playlistSearchTerm);
+      }
+    })));
+}
 const seedTrackPending=new Map();
 const FAV_ID="__fav",RECENT_ID="__recent";
 function getPlaylist(id){
@@ -2978,12 +3133,12 @@ function renderPlaylistTrackList(p,query=""){
   const root=$("#pl-tracks");if(!root)return;
   if(playlistChunkObserver)playlistChunkObserver.disconnect();
   const normalized=String(query||"").trim().toLocaleLowerCase();
-  const indices=[];
-  for(let i=0;i<p.tracks.length;i++){
-    const t=p.tracks[i]||{};
+  const orderedTracks=sortedPlaylistTracks(p);
+  const tracks=orderedTracks.filter(t=>{
     const haystack=[t.title,t.artist,t.album,t.sourceLabel].filter(Boolean).join(" ").toLocaleLowerCase();
-    if(!normalized||haystack.includes(normalized))indices.push(i);
-  }
+    return !normalized||haystack.includes(normalized);
+  });
+  const indices=tracks.map((_,index)=>index);
   const status=$("#pl-search-status");
   if(status)status.textContent=normalized?"找到 "+indices.length+" 首歌曲":"共 "+p.tracks.length+" 首歌曲";
   root.innerHTML="";
@@ -2991,7 +3146,7 @@ function renderPlaylistTrackList(p,query=""){
     root.innerHTML='<div class="empty"><div class="big">没有找到这首歌</div><p>试试歌曲名或歌手名的其他关键词。</p></div>';
     playlistChunkState=null;return;
   }
-  const state={id:p.id,tracks:p.tracks,indices,name:p.name,container:root,rendered:0};
+  const state={id:p.id,tracks,indices,name:p.name,container:root,rendered:0};
   playlistChunkState=state;
   appendPlaylistChunk(state);
 }
@@ -3049,18 +3204,22 @@ async function openPlaylist(id){const _p=S.playlists.find(x=>x.id===id);if(_p){_
         <button class="play-big" id="pl-play">${ICON.play}</button>
       </div>
     </div>
-    ${p.tracks.length?"<div class=\"pl-search-wrap\"><svg class=\"pl-search-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><circle cx=\"10.8\" cy=\"10.8\" r=\"6.8\"/><path d=\"m16 16 4.5 4.5\"/></svg><input id=\"pl-search\" type=\"search\" value=\""+esc(playlistSearchTerm)+"\" placeholder=\"在此歌单中搜索歌曲或歌手\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><button id=\"pl-search-clear\" type=\"button\" aria-label=\"清空搜索\">×</button></div><div id=\"pl-search-status\"></div>":""}
+    ${p.tracks.length?"<div class=\"pl-tools-row\"><div class=\"pl-search-wrap\"><svg class=\"pl-search-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><circle cx=\"10.8\" cy=\"10.8\" r=\"6.8\"/><path d=\"m16 16 4.5 4.5\"/></svg><input id=\"pl-search\" type=\"search\" value=\""+esc(playlistSearchTerm)+"\" placeholder=\"在此歌单中搜索歌曲或歌手\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><button id=\"pl-search-clear\" type=\"button\" aria-label=\"清空搜索\">×</button></div><button id=\"pl-sort-btn\" class=\"pl-sort-btn\" type=\"button\" aria-label=\"排序歌曲\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M4 6h16M7 12h13M10 18h10\"/><path d=\"m4 10 0 8m-3-3 3 3 3-3\"/></svg><span class=\"sort-current\">"+playlistSortLabel(id)+"</span></button></div><div id=\"pl-search-status\"></div>":""}
     <div id="pl-tracks">${p.tracks.length? "" : `<div class="empty"><div class="big">这里还是空的</div><p>${p.fav?"点歌曲旁边的爱心，就会收藏到这里。":""}</p></div>`}</div>`;
   showView("playlist");
   $("#pl-back").onclick=()=>showView(curView==="playlist"?"home":curView);
   $("#pl-play").onclick=()=>{
     if(!p.tracks.length)return;
-    if(currentTrack&&queueFrom===p.name&&queue.length===p.tracks.length){togglePlay();return}
-    startQueue(p.tracks,S.shuffle?Math.floor(Math.random()*p.tracks.length):0,p.name);
+    const ordered=sortedPlaylistTracks(p);
+    if(currentTrack&&queueFrom===p.name&&queue.length===ordered.length&&
+       queue.every((track,index)=>trackKey(track)===trackKey(ordered[index]))){togglePlay();return}
+    startQueue(ordered,S.shuffle?Math.floor(Math.random()*ordered.length):0,p.name);
   };
   $("#pl-shuffle").onclick=()=>{S.shuffle=!S.shuffle;save();syncModeButtons();invalidatePreload();
     $("#pl-shuffle").classList.toggle("on",S.shuffle);
     toast(S.shuffle?"随机播放开（每首播一次不重复）":"随机播放关")};
+  const sortButton=$("#pl-sort-btn");
+  if(sortButton)sortButton.onclick=()=>openPlaylistSortMenu(p);
   const menu=$("#pl-menu");
   if(menu)menu.onclick=()=>openSheet(p.name,"",
     (p.source==="spotify"?[{label:"重新导入更新歌单",fn:()=>reimport(p)}]:[]).concat([
@@ -3205,50 +3364,123 @@ function bindQueueDrag(body){
     if(pendingTouch&&pendingTouch.timer)clearTimeout(pendingTouch.timer);
     pendingTouch=null;
   };
-  const reorderAtY=clientY=>{
-    if(!activeDrag)return;
-    const rows=[...body.querySelectorAll(".q-row")].filter(row=>row!==activeDrag.row);
-    const before=rows.find(row=>clientY<row.getBoundingClientRect().top+row.getBoundingClientRect().height/2);
-    if(before){
-      if(activeDrag.row.nextElementSibling!==before)body.insertBefore(activeDrag.row,before);
-    }else if(body.lastElementChild!==activeDrag.row){
-      body.appendChild(activeDrag.row);
-    }
-    const rect=body.getBoundingClientRect(),edge=52;
-    if(clientY<rect.top+edge)body.scrollTop-=Math.max(5,(rect.top+edge-clientY)*.24);
-    else if(clientY>rect.bottom-edge)body.scrollTop+=Math.max(5,(clientY-(rect.bottom-edge))*.24);
+  const animateRowsAround=mutate=>{
+    const rows=[...body.querySelectorAll(".q-row")].filter(row=>!row.classList.contains("queue-source-placeholder"));
+    const before=new Map(rows.map(row=>[row,row.getBoundingClientRect().top]));
+    mutate();
+    rows.forEach(row=>{
+      const first=before.get(row);if(!Number.isFinite(first)||!row.isConnected)return;
+      const delta=first-row.getBoundingClientRect().top;
+      if(Math.abs(delta)<1||typeof row.animate!=="function")return;
+      try{
+        row.getAnimations().forEach(animation=>animation.cancel());
+        row.animate([{transform:"translateY("+delta+"px)"},{transform:"translateY(0)"}],
+          {duration:185,easing:"cubic-bezier(.2,.8,.2,1)"});
+      }catch(error){}
+    });
   };
   const beginDrag=state=>{
     if(activeDrag)return;
-    activeDrag=state;
+    const row=state.row,rect=row.getBoundingClientRect();
+    const floating=row.cloneNode(true);
+    floating.classList.remove("queue-source-placeholder","dragging");
+    floating.classList.add("q-row-floating");
+    floating.setAttribute("aria-hidden","true");
+    floating.style.left=rect.left+"px";floating.style.top=rect.top+"px";
+    floating.style.width=rect.width+"px";floating.style.height=rect.height+"px";
+    floating.style.transform="translate3d(0,0,0) scale(.965)";
+    document.body.appendChild(floating);
+
+    activeDrag=Object.assign(state,{
+      floating,startLeft:rect.left,startTop:rect.top,startX:state.clientX,startY:state.clientY,
+      currentLeft:rect.left,currentTop:rect.top,targetLeft:rect.left,targetTop:rect.top,motionFrame:0,
+      liftOffsetX:state.clientX-rect.left,liftOffsetY:state.clientY-rect.top
+    });
+    row.classList.add("queue-source-placeholder");
     body.classList.add("drag-active");
-    state.row.classList.add("dragging");
+    requestAnimationFrame(()=>{if(activeDrag&&activeDrag.floating===floating)floating.classList.add("is-lifted")});
+    try{if(navigator.vibrate)navigator.vibrate(8)}catch(error){}
+  };
+  const updateFloating=(clientX,clientY)=>{
+    if(!activeDrag)return;
+    const state=activeDrag,rect=body.getBoundingClientRect();
+    const maxLeft=Math.max(0,window.innerWidth-state.floating.offsetWidth);
+    state.targetLeft=Math.max(0,Math.min(maxLeft,clientX-state.liftOffsetX));
+    state.targetTop=clientY-state.liftOffsetY;
+    if(!state.motionFrame){
+      const tick=()=>{
+        if(activeDrag!==state){state.motionFrame=0;return}
+        state.currentLeft+=(state.targetLeft-state.currentLeft)*.38;
+        state.currentTop+=(state.targetTop-state.currentTop)*.38;
+        state.floating.style.left=state.currentLeft+"px";
+        state.floating.style.top=state.currentTop+"px";
+        if(Math.abs(state.targetLeft-state.currentLeft)>.35||Math.abs(state.targetTop-state.currentTop)>.35){
+          state.motionFrame=requestAnimationFrame(tick);
+        }else{
+          state.currentLeft=state.targetLeft;state.currentTop=state.targetTop;
+          state.floating.style.left=state.currentLeft+"px";
+          state.floating.style.top=state.currentTop+"px";
+          state.motionFrame=0;
+        }
+      };
+      state.motionFrame=requestAnimationFrame(tick);
+    }
+    const edge=54;
+    if(clientY<rect.top+edge)body.scrollTop-=Math.max(4,(rect.top+edge-clientY)*.2);
+    else if(clientY>rect.bottom-edge)body.scrollTop+=Math.max(4,(clientY-(rect.bottom-edge))*.2);
+  };
+  const reorderAtY=clientY=>{
+    if(!activeDrag)return;
+    const moving=activeDrag.row;
+    const rows=[...body.querySelectorAll(".q-row")].filter(row=>row!==moving);
+    const before=rows.find(row=>clientY<row.getBoundingClientRect().top+row.getBoundingClientRect().height/2);
+    animateRowsAround(()=>{
+      if(before){if(moving.nextElementSibling!==before)body.insertBefore(moving,before)}
+      else if(body.lastElementChild!==moving)body.appendChild(moving);
+    });
   };
   const finishDrag=()=>{
     clearPendingTouch();
     if(!activeDrag)return;
     const finished=activeDrag;activeDrag=null;
-    finished.row.classList.remove("dragging");
+    if(finished.motionFrame)cancelAnimationFrame(finished.motionFrame);
+    const row=finished.row,float=finished.floating;
+    const destination=row.getBoundingClientRect();
+    const order=[...body.querySelectorAll(".q-row")].map(item=>Number(item.dataset.queueIndex));
     body.classList.remove("drag-active");
-    const order=[...body.querySelectorAll(".q-row")].map(row=>Number(row.dataset.queueIndex));
-    applyQueueDOMOrder(order);
+    float.classList.remove("is-lifted");
+    float.classList.add("is-dropping");
+    float.style.transition="";
+    float.style.left=destination.left+"px";float.style.top=destination.top+"px";
+    float.style.transform="translate3d(0,0,0) scale(.99)";
+    // Keep the source gap visible until the floating card has visibly landed.
+    let committed=false;
+    const commit=()=>{
+      if(committed)return;committed=true;
+      row.classList.remove("queue-source-placeholder");
+      if(float.isConnected)float.remove();
+      applyQueueDOMOrder(order);
+    };
+    float.addEventListener("transitionend",event=>{
+      if(event.target===float&&(event.propertyName==="top"||event.propertyName==="transform"))commit();
+    });
+    setTimeout(commit,260);
   };
 
-  // Desktop / mouse / trackpad: capture on the stable scrolling container,
-  // not on the handle that moves with its row.
+  // Desktop pointer interaction. Capture stays on the stable queue container.
   body.addEventListener("pointerdown",event=>{
-    if(event.pointerType==="touch")return; // iOS uses the dedicated Touch Events path below.
+    if(event.pointerType==="touch")return;
     const handle=event.target.closest&&event.target.closest("[data-qdrag]");
     if(!handle||activeDrag)return;
     if(event.button!=null&&event.button!==0)return;
     const row=handle.closest(".q-row");if(!row)return;
     event.preventDefault();
-    beginDrag({kind:"pointer",pointerId:event.pointerId,row,handle});
+    beginDrag({kind:"pointer",pointerId:event.pointerId,row,clientX:event.clientX,clientY:event.clientY});
     try{body.setPointerCapture(event.pointerId)}catch(error){}
   });
   body.addEventListener("pointermove",event=>{
     if(!activeDrag||activeDrag.kind!=="pointer"||event.pointerId!==activeDrag.pointerId)return;
-    event.preventDefault();reorderAtY(event.clientY);
+    event.preventDefault();updateFloating(event.clientX,event.clientY);reorderAtY(event.clientY);
   },{passive:false});
   body.addEventListener("pointerup",event=>{
     if(activeDrag&&activeDrag.kind==="pointer"&&event.pointerId===activeDrag.pointerId)finishDrag();
@@ -3260,43 +3492,38 @@ function bindQueueDrag(body){
     if(activeDrag&&activeDrag.kind==="pointer"&&event.pointerId===activeDrag.pointerId)finishDrag();
   });
 
-  // iOS Safari: use a real long-press + touchmove implementation.
-  // Pointer capture can be lost when Safari reorders a captured descendant.
+  // iOS Safari touch path: long-press lifts a separate floating card.
   body.addEventListener("touchstart",event=>{
     const touch=event.changedTouches&&event.changedTouches[0];
     const handle=event.target.closest&&event.target.closest("[data-qdrag]");
     if(!touch||!handle||activeDrag)return;
     const row=handle.closest(".q-row");if(!row)return;
     clearPendingTouch();
-    const state={kind:"touch",identifier:touch.identifier,handle,row,startX:touch.clientX,startY:touch.clientY,timer:null};
+    const state={kind:"touch",identifier:touch.identifier,row,clientX:touch.clientX,clientY:touch.clientY,timer:null};
     pendingTouch=state;
     state.timer=setTimeout(()=>{
       if(pendingTouch!==state)return;
       pendingTouch=null;state.timer=null;beginDrag(state);
-    },180);
+    },220);
   },{passive:true});
-
   body.addEventListener("touchmove",event=>{
     const touch=Array.from(event.changedTouches||[]).find(item=>
       (activeDrag&&activeDrag.kind==="touch"&&item.identifier===activeDrag.identifier)||
       (pendingTouch&&item.identifier===pendingTouch.identifier));
     if(!touch)return;
     if(pendingTouch&&pendingTouch.identifier===touch.identifier){
-      if(Math.hypot(touch.clientX-pendingTouch.startX,touch.clientY-pendingTouch.startY)>12)
+      if(Math.hypot(touch.clientX-pendingTouch.clientX,touch.clientY-pendingTouch.clientY)>11)
         clearPendingTouch();
       return;
     }
     if(!activeDrag||activeDrag.kind!=="touch")return;
     if(event.cancelable)event.preventDefault();
-    reorderAtY(touch.clientY);
+    updateFloating(touch.clientX,touch.clientY);reorderAtY(touch.clientY);
   },{passive:false});
-
   const endTouch=event=>{
     const changed=Array.from(event.changedTouches||[]);
-    if(pendingTouch&&changed.some(item=>item.identifier===pendingTouch.identifier))
-      clearPendingTouch();
-    if(activeDrag&&activeDrag.kind==="touch"&&changed.some(item=>item.identifier===activeDrag.identifier))
-      finishDrag();
+    if(pendingTouch&&changed.some(item=>item.identifier===pendingTouch.identifier))clearPendingTouch();
+    if(activeDrag&&activeDrag.kind==="touch"&&changed.some(item=>item.identifier===activeDrag.identifier))finishDrag();
   };
   body.addEventListener("touchend",endTouch,{passive:true});
   body.addEventListener("touchcancel",endTouch,{passive:true});
