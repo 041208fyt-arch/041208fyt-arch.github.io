@@ -1440,9 +1440,11 @@ function scoreMusicFreeCandidate(wanted,candidate){
   if(versionMismatch)score-=42;
 
   const titlePass=titleSimilarity>=.82;
+  // No source artist metadata means the identity cannot be verified safely.
+  // Keep those results visible to manual selection, but never auto-play them.
   const artistPass=wantedArtists.length
     ?(primaryArtistMatch||artistOverlapRatio>=.75)
-    :(exactTitle&&durationDiff!==null&&durationDiff<=4&&candidateArtists.length>0);
+    :false;
   const accepted=titlePass&&artistPass&&!versionMismatch&&score>=92;
   return{score,titleSimilarity,exactTitle,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
     artistOverlapRatio,matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
