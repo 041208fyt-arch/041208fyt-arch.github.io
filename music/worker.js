@@ -905,7 +905,7 @@ async function handleNeteaseUrl(origin, url) {
     engines.forEach(fn => fn().then(v => { if (v) resolve(v); else if (--pending === 0) resolve(null); },
       () => { if (--pending === 0) resolve(null); }));
   });
-  if (winner) return jsonResponse(origin, 200, { url: winner });
+  if (winner) return jsonResponse(origin, 200, { ok: true, url: winner });
   return errorResponse(origin, 404, "no_url", "所有引擎都拿不到播放链接");
 }
 
@@ -936,7 +936,7 @@ async function handleUnblock(origin, url) {
   const ar = await fetch(anti, { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
   const loc = ar.headers.get("Location") || "";
   if (!loc.includes(".mp3")) return errorResponse(origin, 404, "no_url", "酷我取链失败");
-  return jsonResponse(origin, 200, { url: loc, source: "kuwo", title: best.SONGNAME, artist: best.ARTIST });
+  return jsonResponse(origin, 200, { ok: true, url: loc, source: "kuwo", title: best.SONGNAME, artist: best.ARTIST });
 }
 
 async function handleNeteaseSearch(origin, url) {
@@ -946,7 +946,7 @@ async function handleNeteaseSearch(origin, url) {
     { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }, signal: AbortSignal.timeout(6000) });
   const d = await r.json().catch(() => null);
   const songs = (d && d.result && d.result.songs) || [];
-  return jsonResponse(origin, 200, { songs: songs.map(s => ({
+  return jsonResponse(origin, 200, { ok: true, songs: songs.map(s => ({
     id: String(s.id), title: s.name || "",
     artist: (s.artists || []).map(a => a.name).join(" / "),
     duration: Math.round((s.duration || 0) / 1000),
