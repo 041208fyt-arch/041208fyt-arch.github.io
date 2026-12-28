@@ -1197,13 +1197,14 @@ function normalizeMusicMatchText(value){
 function normalizeMusicMatchTitle(value){
   return normalizeMusicMatchText(String(value||"")
     .replace(/\s*\((?:feat(?:uring)?|ft|with)\.?[^)]*\)/ig,"")
-    .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s+.+$/ig,""));
+    .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s+.+$/ig,"")
+    .replace(/\s*\((?:official|audio|lyrics?)\)/ig,""));
 }
 function splitMusicMatchArtists(value){
   const source=Array.isArray(value)?value:[value];
   return source.flatMap(part=>{
     const raw=part&&typeof part==="object"?(part.name||part.artistName||""):part;
-    return String(raw||"").split(/\s*(?:,|，|、|&|;|\+)\s*|\s+(?:feat(?:uring)?|ft\.?|with)\s+/i);
+    return String(raw||"").split(/\s*(?:,|，|、|&|;|\+|\/|＆)\s*|\s+(?:feat(?:uring)?|ft\.?|with|and)\s+/i);
   }).map(normalizeMusicMatchText).filter(name=>name&&name!=="unknownartist"&&name!=="未知歌手");
 }
 function musicTitleSimilarity(a,b){
@@ -1222,38 +1223,74 @@ function musicTitleSimilarity(a,b){
   const tokenScore=common/Math.max(1,Math.max(ta.size,tb.size));
   return Math.max(dice,tokenScore);
 }
+function musicArtistSimilarity(a,b){
+  if(!a||!b)return 0;
+  if(a===b)return 1;
+  const shorter=a.length<=b.length?a:b,longer=a.length>b.length?a:b;
+  if(shorter.length>=4&&longer.includes(shorter)&&shorter.length/longer.length>=.72)return .9;
+  return musicTitleSimilarity(a,b);
+}
+function matchMusicArtists(wantedArtists,candidateArtists){
+  const pairs=[];
+  wantedArtists.forEach((wanted,index)=>{
+    candidateArtists.forEach(candidate=>{
+      const similarity=musicArtistSimilarity(wanted,candidate);
+      if(similarity>=.72)pairs.push({wanted,candidate,index,similarity});
+    });
+  });
+  pairs.sort((a,b)=>b.similarity-a.similarity);
+  const usedWanted=new Set(),usedCandidate=new Set(),matches=[];
+  for(const pair of pairs){
+    if(usedWanted.has(pair.index)||usedCandidate.has(pair.candidate))continue;
+    usedWanted.add(pair.index);usedCandidate.add(pair.candidate);matches.push(pair);
+  }
+  return matches;
+}
 function scoreMusicFreeCandidate(wanted,candidate){
   const wantedTitle=normalizeMusicMatchTitle(wanted&&wanted.title);
   const candidateTitle=normalizeMusicMatchTitle(candidate&&candidate.title);
   const titleSimilarity=musicTitleSimilarity(wantedTitle,candidateTitle);
   const wantedArtists=splitMusicMatchArtists(wanted&&wanted.artist);
   const candidateArtists=splitMusicMatchArtists(candidate&&candidate.artist);
-  const primaryArtist=wantedArtists[0]||"";
-  const primaryArtistMatch=!!primaryArtist&&candidateArtists.includes(primaryArtist);
-  const overlap=wantedArtists.filter(name=>candidateArtists.includes(name)).length;
-  let score=titleSimilarity===1?75:titleSimilarity>=.9?62:titleSimilarity>=.82?48:titleSimilarity>=.7?25:0;
-  if(primaryArtistMatch)score+=68;
-  else if(primaryArtist)score-=100;
-  if(wantedArtists.length>1)score+=Math.max(0,overlap-1)*10;
-  if(wantedArtists.length>1&&overlap===wantedArtists.length)score+=8;
+  const artistMatches=matchMusicArtists(wantedArtists,candidateArtists);
+  const primaryArtistSimilarity=wantedArtists.length
+    ?Math.max(0,...candidateArtists.map(name=>musicArtistSimilarity(wantedArtists[0],name))):0;
+  const primaryArtistMatch=primaryArtistSimilarity>=.72;
+  const artistOverlap=artistMatches.length;
+  const artistOverlapRatio=wantedArtists.length?artistOverlap/wantedArtists.length:0;
+
+  let score=titleSimilarity===1?78:titleSimilarity>=.94?70:titleSimilarity>=.88?64:
+    titleSimilarity>=.82?56:titleSimilarity>=.76?43:titleSimilarity>=.7?24:0;
+  if(primaryArtistSimilarity>=.9)score+=42;
+  else if(primaryArtistSimilarity>=.82)score+=36;
+  else if(primaryArtistSimilarity>=.72)score+=29;
+  // Partial overlap is valid evidence: a plugin may omit one of the featured artists.
+  score+=artistMatches.filter(match=>match.index!==0).length*18;
+  if(artistOverlap>0&&artistOverlapRatio>=.5)score+=8;
+  if(wantedArtists.length>1&&artistOverlap===wantedArtists.length)score+=7;
+  if(wantedArtists.length&&artistOverlap===0)score-=82;
+
   const wantedDuration=Number(wanted&&wanted.durationMs)||0;
   const candidateDuration=Number(candidate&&candidate.durationMs)||0;
   const durationDiff=wantedDuration&&candidateDuration?Math.abs(wantedDuration-candidateDuration)/1000:null;
   if(durationDiff!==null){
-    if(durationDiff<=3)score+=20;
-    else if(durationDiff<=8)score+=14;
+    if(durationDiff<=3)score+=18;
+    else if(durationDiff<=8)score+=13;
     else if(durationDiff<=15)score+=6;
-    else if(durationDiff>25)score-=25;
+    else if(durationDiff>25)score-=22;
   }
   const versionFlags=/\b(live|remix|acoustic|instrumental|karaoke|nightcore|slowed|sped\s*up|radio\s*edit|demo)\b|现场|混音|伴奏|翻唱|加速|降速/i;
   const wantedVersion=(String(wanted&&wanted.title||"")+" "+String(wanted&&wanted.album||"")).match(versionFlags);
   const candidateVersion=(String(candidate&&candidate.title||"")+" "+String(candidate&&candidate.album||"")).match(versionFlags);
   if(candidateVersion&&!wantedVersion)score-=32;
-  const titlePass=titleSimilarity>=.82;
-  const artistPass=primaryArtist?primaryArtistMatch:
-    (!wantedArtists.length&&titleSimilarity===1&&durationDiff!==null&&durationDiff<=8);
-  const accepted=titlePass&&artistPass&&score>=112;
-  return{score,titleSimilarity,primaryArtistMatch,artistOverlap:overlap,durationDiff,accepted};
+
+  const titlePass=titleSimilarity>=.80;
+  const artistPass=wantedArtists.length?artistOverlap>0:
+    (titleSimilarity>=.95&&durationDiff!==null&&durationDiff<=5);
+  const accepted=titlePass&&artistPass&&score>=(durationDiff===null?91:98);
+  return{score,titleSimilarity,primaryArtistMatch,primaryArtistSimilarity,artistOverlap,
+    artistOverlapRatio,matchedArtists:artistMatches.map(match=>({wanted:match.wanted,candidate:match.candidate,similarity:match.similarity})),
+    durationDiff,accepted};
 }
 function rankMusicFreeCandidates(wanted,items,record){
   return (Array.isArray(items)?items:[])
