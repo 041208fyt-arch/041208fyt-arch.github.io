@@ -1369,6 +1369,71 @@ function getNetEasePlugin(){
   return (S.musicFreePlugins||[]).find(isNetEasePluginRecord)||null;
 }
 
+async function searchNetEaseCandidates(track,record,options={}){
+  const signal=options.signal||null;
+  const limit=Math.max(1,Math.min(60,Number(options.limit)||60));
+  const pluginTimeoutMs=Math.max(1000,Math.min(15000,Number(options.pluginTimeoutMs)||10000));
+  const pluginTitleTimeoutMs=Math.max(1000,Math.min(12000,Number(options.pluginTitleTimeoutMs)||7000));
+  const steps=[];
+  const toAccepted=items=>rankMusicFreeCandidates(track,items.slice(0,limit),record)
+    .filter(entry=>entry.match.accepted);
+  const describe=ranked=>({
+    bestScore:ranked[0]?ranked[0].match.score:null,
+    bestTitleSimilarity:ranked[0]?Number(ranked[0].match.titleSimilarity.toFixed(3)):null,
+    bestArtistOverlap:ranked[0]?ranked[0].match.artistOverlap:0,
+    accepted:ranked.filter(entry=>entry.match.accepted).length
+  });
+  const workerSearch=async(query,stage)=>{
+    const started=performance.now();
+    try{
+      const data=await workerGet("/netease-search?q="+encodeURIComponent(query),{signal,timeoutMs:7500});
+      const items=(data.songs||[]).map(song=>({
+        id:song.id,title:song.title,artist:song.artist,duration:song.duration,
+        album:song.album,artwork:song.cover,extra:{source:"netease",url_id:song.id}
+      }));
+      const ranked=toAccepted(items);
+      steps.push({stage,source:"worker",ms:Math.round(performance.now()-started),
+        resultCount:items.length,...describe(ranked),status:"ok"});
+      return{ok:true,candidates:ranked.map(entry=>entry.item)};
+    }catch(error){
+      if(signal&&signal.aborted)throw error;
+      steps.push({stage,source:"worker",ms:Math.round(performance.now()-started),
+        status:"error",error:String(error&&error.message||error)});
+      return{ok:false,candidates:[]};
+    }
+  };
+  const pluginSearch=async(query,stage,timeoutMs)=>{
+    const started=performance.now();
+    try{
+      const result=await MusicFreePluginRuntime.call(record.platform,"search",
+        [query,1,"music"],{signal,timeoutMs});
+      const items=Array.isArray(result)?result:(Array.isArray(result&&result.data)?result.data:[]);
+      const ranked=toAccepted(items);
+      steps.push({stage,source:"plugin",ms:Math.round(performance.now()-started),
+        resultCount:items.length,...describe(ranked),status:"ok"});
+      return ranked.map(entry=>entry.item);
+    }catch(error){
+      if(signal&&signal.aborted)throw error;
+      steps.push({stage,source:"plugin",ms:Math.round(performance.now()-started),
+        status:"error",error:String(error&&error.message||error)});
+      return[];
+    }
+  };
+
+  const fullQuery=((track.title||"")+" "+(track.artist||"")).trim();
+  const titleQuery=String(track.title||"").trim();
+  const workerFull=await workerSearch(fullQuery,"worker-title-artist");
+  if(workerFull.candidates.length)return{candidates:workerFull.candidates,steps,source:"worker"};
+  if(workerFull.ok){
+    const workerTitle=await workerSearch(titleQuery,"worker-title-only");
+    if(workerTitle.candidates.length)return{candidates:workerTitle.candidates,steps,source:"worker"};
+  }
+  const pluginFull=await pluginSearch(fullQuery,"plugin-title-artist",pluginTimeoutMs);
+  if(pluginFull.length)return{candidates:pluginFull,steps,source:"plugin"};
+  const pluginTitle=await pluginSearch(titleQuery,"plugin-title-only",pluginTitleTimeoutMs);
+  return{candidates:pluginTitle,steps,source:pluginTitle.length?"plugin":null};
+}
+
 function renderMusicFreePluginList(){
   const host=$("#mf-plugin-list");
   if(!host)return;
@@ -1399,7 +1464,7 @@ async function resolveMusicFreeMedia(track,signal){
     if(srcName0==="netease"&&/^\d+$/.test(String(srcId0||""))){
       try{
         const d=await workerGet("/netease-url?id="+srcId0,{signal,timeoutMs:9000});
-        if(d&&d.url)media={url:d.url};
+        if(d&&d.url)media={url:d.url,source:d.source||"worker"};
       }catch(e){}
     }
   }
@@ -1425,13 +1490,13 @@ async function resolveMusicFreeMedia(track,signal){
       if(srcName==="netease"&&/^\d+$/.test(String(srcId||""))){
         try{
           const d=await workerGet("/netease-url?id="+srcId,{signal});
-          if(d&&d.url)media={url:d.url};
+          if(d&&d.url)media={url:d.url,source:d.source||"worker"};
         }catch(e){}
       }
       if(!media){
         try{
           const d=await workerGet("/unblock?title="+encodeURIComponent(track.title||"")+"&artist="+encodeURIComponent(track.artist||"")+"&duration="+Math.round((track.durationMs||0)/1000),{signal,timeoutMs:9000});
-          if(d&&d.url)media={url:d.url};
+          if(d&&d.url)media={url:d.url,source:d.source||"worker"};
         }catch(e){}
       }
     }
@@ -1448,7 +1513,7 @@ async function resolveMusicFreeMedia(track,signal){
     throw new Error("音频地址域名未获授权，已取消播放");
   const suffix=url.pathname.split(".").pop().toLowerCase();
   const codec=({mp3:"MP3",flac:"FLAC",m4a:"AAC",aac:"AAC",opus:"OPUS",ogg:"OGG",wav:"WAV",webm:"WEBM"})[suffix]||"音频";
-  return{url:url.href,bitrate:0,codec:codec,container:suffix};
+  return{url:url.href,bitrate:0,codec:codec,container:suffix,source:media.source||"musicfree-plugin"};
 }
 
 function parseLyricsfileScalar(value){
@@ -2514,23 +2579,28 @@ async function prematchNextNetease(){
     const cached=S.match[key]&&S.match[key].pluginChoice;
     if(cached&&cached.pluginPlatform===rec.platform&&scoreMusicFreeCandidate(nt,cached).accepted)return;
     if(cached){delete S.match[key].pluginChoice;save()}
-    const query=(nt.title||"")+" "+(nt.artist||"");
-    const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [query.trim(),1,"music"],{timeoutMs:9000});
-    const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const best=bestMusicFreeCandidate(nt,items.slice(0,20),rec);
+    const search=await searchNetEaseCandidates(nt,rec,{limit:20,pluginTimeoutMs:7000,pluginTitleTimeoutMs:5000});
+    if(mySeq!==prematchSeq)return;
+    const best=search.candidates[0]||null;
     if(best){
       S.match[key]=S.match[key]||{candidates:[],idx:0};
-      S.match[key].pluginChoice=best.item;save();
-      try{const fmt=await resolveMusicFreeMedia(best.item);
+      S.match[key].pluginChoice=best;save();
+      try{
+        const fmt=await resolveMusicFreeMedia(best);
         if(mySeq!==prematchSeq)return;
-        preResolvedNext={key,fmt,choice:best.item,at:Date.now()};
+        preResolvedNext={key,fmt,choice:best,at:Date.now()};
         if(nextAudioEl&&fmt&&fmt.url){nextAudioEl.preload="auto";nextAudioEl.src=fmt.url;nextAudioEl.load()}
-      }catch(e){}
+        console.info("[My Music] 下一首预匹配",{title:nt.title,artist:nt.artist,
+          stages:search.steps,source:fmt.source||"unknown"});
+      }catch(error){
+        console.info("[My Music] 下一首预取链失败",{title:nt.title,
+          stages:search.steps,error:String(error&&error.message||error)});
+      }
+    }else{
+      console.info("[My Music] 下一首未匹配",{title:nt.title,artist:nt.artist,stages:search.steps});
     }
-  }catch(e){console.warn("prematchNextNetease failed",e)}
-}
-function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
+  }catch(error){console.warn("prematchNextNetease failed",error)}
+}function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
   /* YouTube-specific next-track preloading is intentionally disabled:
      NetEase plugin playback resolves and streams its own media URLs. */
   plannedAhead=[];plannedNextIndex=-1;
@@ -2544,7 +2614,19 @@ async function playAt(index,{fromHistory=false}={}){
   clearPlaybackWatchdog();pauseCurrent();playSeq++;playMode=null;currentVideoId=null;
   audioRetryPending=false;setPlayingUI(false);
   const seq=++matchSeq;
-  qIndex=index;currentTrack=queue[index];setTrackLoading(true,"网易云匹配中…");
+  qIndex=index;currentTrack=queue[index];
+  const diagStartedAt=performance.now(),diagSteps=[];
+  let diagLogged=false;
+  const finishPlaybackDiag=(result,error=null)=>{
+    if(diagLogged)return;
+    diagLogged=true;
+    console.info("[My Music] 播放链路诊断",{
+      title:currentTrack&&currentTrack.title||"",artist:currentTrack&&currentTrack.artist||"",
+      totalMs:Math.round(performance.now()-diagStartedAt),result,steps:diagSteps,
+      error:error?String(error&&error.message||error):""
+    });
+  };
+  setTrackLoading(true,"网易云匹配中…");
   playedSet.add(index);
   if(!fromHistory&&history[history.length-1]!==index)history.push(index);
   pushRecent(currentTrack);
@@ -2555,6 +2637,7 @@ async function playAt(index,{fromHistory=false}={}){
 
   const rec=getNetEasePlugin();
   if(!rec){
+    finishPlaybackDiag("missing-netease-plugin");
     setTrackLoading(false);
     toast("没有找到已启用的网易云插件，请到音乐库 → 插件检查安装状态。",5000);
     if(activeMatchController===controller)activeMatchController=null;
@@ -2566,9 +2649,11 @@ async function playAt(index,{fromHistory=false}={}){
     const saved=cacheEntry&&cacheEntry.pluginChoice;
     if(saved&&saved.pluginPlatform===rec.platform&&scoreMusicFreeCandidate(currentTrack,saved).accepted){
       choice=saved;
+      diagSteps.push({stage:"match-cache",status:"hit",platform:rec.platform});
     }else if(saved){
       // Drop previously cached weak matches (including title-only false positives).
       delete cacheEntry.pluginChoice;save();
+      diagSteps.push({stage:"match-cache",status:"rejected"});
     }
     // A track selected directly from this MusicFree provider is an explicit user choice.
     if(!choice&&String(currentTrack.providerId||"")==="musicfree:"+rec.platform&&
@@ -2576,44 +2661,45 @@ async function playAt(index,{fromHistory=false}={}){
 
     let rankedChoices=[];
     if(!choice){
-      const query=(currentTrack.title||"")+" "+(currentTrack.artist||"");
-      let items=[];
-      try{
-        const wd=await workerGet("/netease-search?q="+encodeURIComponent(query.trim()),{signal:controller.signal,timeoutMs:8000});
-        items=(wd.songs||[]).map(s=>({id:s.id,title:s.title,artist:s.artist,duration:s.duration,album:s.album,artwork:s.cover,extra:{source:"netease",url_id:s.id}}));
-      }catch(e){}
-      if(!items.length){
-        try{
-          const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-            [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
-          items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-        }catch(e){}
-      }
+      const search=await searchNetEaseCandidates(currentTrack,rec,{signal:controller.signal});
       if(seq!==matchSeq||controller.signal.aborted)return;
-      rankedChoices=rankMusicFreeCandidates(currentTrack,items.slice(0,60),rec)
-        .filter(entry=>entry.match.accepted).map(entry=>entry.item);
-      if(!rankedChoices.length){
-        // Retry with title-only query: artist name may push the right version out of top results.
-        const result2=await MusicFreePluginRuntime.call(rec.platform,"search",
-          [(currentTrack.title||"").trim(),1,"music"],{signal:controller.signal,timeoutMs:9000});
-        if(seq!==matchSeq||controller.signal.aborted)return;
-        const items2=Array.isArray(result2)?result2:(Array.isArray(result2?.data)?result2.data:[]);
-        rankedChoices=rankMusicFreeCandidates(currentTrack,items2.slice(0,60),rec)
-          .filter(entry=>entry.match.accepted).map(entry=>entry.item);
-      }
+      diagSteps.push(...search.steps);
+      rankedChoices=search.candidates;
       choice=rankedChoices[0]||null;
+      if(choice)diagSteps.push({stage:"match-selected",score:scoreMusicFreeCandidate(currentTrack,choice).score,
+        platform:choice.pluginPlatform||rec.platform,source:search.source||"unknown"});
+    }else{
+      diagSteps.push({stage:"match-selected",source:"cached-or-explicit",platform:rec.platform});
     }
     if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
     let fmt=null;
-    if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&Date.now()-preResolvedNext.at<600000){
-      fmt=preResolvedNext.fmt;preResolvedNext=null;
-    }else{
-      // First candidate may be copyright-blocked/VIP-only: try next ranked ones.
+    if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)){
+      const ageMs=Date.now()-preResolvedNext.at;
+      if(ageMs<120000){
+        fmt=preResolvedNext.fmt;preResolvedNext=null;
+        diagSteps.push({stage:"pre-resolved-cache",status:"hit",ageMs,source:fmt&&fmt.source||"unknown"});
+      }else{
+        preResolvedNext=null;
+        diagSteps.push({stage:"pre-resolved-cache",status:"expired",ageMs});
+      }
+    }
+    if(!fmt){
       const attempts=[choice,...rankedChoices.filter(item=>item!==choice)].slice(0,4);
       let lastError=null;
       for(const attempt of attempts){
-        try{fmt=await resolveMusicFreeMedia(attempt,controller.signal);choice=attempt;break}
-        catch(e){lastError=e;if(seq!==matchSeq||controller.signal.aborted)return}
+        const resolveStarted=performance.now();
+        try{
+          fmt=await resolveMusicFreeMedia(attempt,controller.signal);
+          choice=attempt;
+          diagSteps.push({stage:"resolve",status:"ok",ms:Math.round(performance.now()-resolveStarted),
+            source:fmt.source||"unknown",candidateId:String(attempt.id||"")});
+          break;
+        }catch(error){
+          lastError=error;
+          diagSteps.push({stage:"resolve",status:"error",ms:Math.round(performance.now()-resolveStarted),
+            candidateId:String(attempt.id||""),error:String(error&&error.message||error)});
+          if(seq!==matchSeq||controller.signal.aborted)return;
+        }
       }
       if(!fmt)throw lastError||new Error("网易云播放链接解析失败");
     }
@@ -2625,8 +2711,10 @@ async function playAt(index,{fromHistory=false}={}){
     currentProviderId=choice.providerId;
     currentVideoId=choice.uri||choice.id;
     startAudio(fmt,currentVideoId,0);
+    finishPlaybackDiag("netease-audio-started");
   }catch(error){
     if(seq!==matchSeq||controller.signal.aborted)return;
+    diagSteps.push({stage:"netease-failed",error:String(error&&error.message||error)});
     try{
       setTrackLoading(true,"网易云不可用，正在切换 YouTube 备用音源…");
       let backup;
@@ -2643,13 +2731,16 @@ async function playAt(index,{fromHistory=false}={}){
       if(seq!==matchSeq||controller.signal.aborted)return;
       currentProviderId="youtube";currentVideoId=backup.videoId;
       startAudio(backupFormat,backup.videoId,0);
+      finishPlaybackDiag("youtube-fallback",error);
       toast("网易云失败："+(error&&error.message||error)+"；已切换 YouTube",6000);
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
       setTrackLoading(false);
+      finishPlaybackDiag("all-sources-failed",new Error((error&&error.message||"网易云失败")+" / "+(backupError&&backupError.message||"YouTube失败")));
       toast("网易云失败："+(error.message||"未知")+"；YouTube备用："+(backupError.message||"不可用"),8000);
     }
   }finally{
+    if(!diagLogged)finishPlaybackDiag(controller.signal.aborted?"aborted":"ended-without-playback");
     if(activeMatchController===controller)activeMatchController=null;
   }
 }
