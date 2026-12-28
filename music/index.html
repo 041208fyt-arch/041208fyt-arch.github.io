@@ -1271,7 +1271,16 @@ function musicFreeItemIdentity(item){
   if(!title)return "";
   const artist=musicFreeArtistText(item);
   const duration=musicFreeDurationMs(item);
-  const url=String(item.url||item.musicUrl||item.music_url||item.audioUrl||item.audio_url||"");
+  const embedded=item.source&&typeof item.source==="object"?item.source:{};
+  let embeddedUrl=String(embedded.url||"");
+  if(!embeddedUrl){
+    for(const quality of ["super","lossless","high","standard","low"]){
+      const value=embedded[quality];
+      const url=typeof value==="string"?value:(value&&value.url)||"";
+      if(url){embeddedUrl=String(url);break}
+    }
+  }
+  const url=String(item.url||item.musicUrl||item.music_url||item.audioUrl||item.audio_url||embeddedUrl);
   if(!artist&&!duration&&!url)return "";
   return "fallback:"+normalizeMusicMatchTitle(title)+"|"+normalizeMusicMatchText(artist)+"|"+duration+"|"+url;
 }
@@ -2707,7 +2716,7 @@ async function playAt(index,{fromHistory=false}={}){
       const found=await searchMusicFreeCandidates(currentTrack,rec,{
         signal:controller.signal,maxPages:3,
         onProgress:progress=>setTrackLoading(true,
-          "网易云检索第 "+progress.pagesFetched+" 页 · 已找到 "+progress.candidateCount+" 个候选…")
+          "网易云搜索第 "+progress.page+" 页 · 已请求 "+progress.pagesFetched+" 次结果 · 已找到 "+progress.candidateCount+" 个候选…")
       });
       if(seq!==matchSeq||controller.signal.aborted)return;
       cacheEntry.matchDiagnostics={
@@ -2817,7 +2826,7 @@ async function changeVersion(){
     const current=(S.match[key]||{}).pluginChoice;
     const acceptedCount=found.ranked.filter(entry=>entry.match.accepted).length;
     const subtitle="检索 "+found.queries.length+" 组关键词 / "+found.pagesFetched+
-      " 页 · "+found.candidateCount+" 个候选 · "+acceptedCount+" 个自动高置信；其余可手动核对";
+      " 次结果页请求 · "+found.candidateCount+" 个候选 · "+acceptedCount+" 个自动高置信；其余可手动核对";
     openSheet("选择网易云版本",subtitle,
       ranked.map(entry=>{
         const item=entry.item,match=entry.match;
