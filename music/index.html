@@ -2300,13 +2300,23 @@ function updatePreloadIndicator(){
   return out;
 }
 let preResolvedNext=null,prematchSeq=0,prematchController=null,prematchTimer=0;
+const PRE_RESOLVED_TTL_MS=30*60*1000;
+function preResolvedExpiryAt(record){
+  const raw=Number(record&&record.fmt&&record.fmt.expiresAt)||0;
+  const explicitExpiry=raw?(raw<1e12?raw*1000:raw):0;
+  const ttlExpiry=(Number(record&&record.at)||Date.now())+PRE_RESOLVED_TTL_MS;
+  return explicitExpiry?Math.min(ttlExpiry,explicitExpiry-20000):ttlExpiry;
+}
+function isPreResolvedFresh(record){
+  return !!(record&&record.key&&record.fmt&&record.fmt.url&&
+    Number.isFinite(Number(record.at))&&Date.now()<preResolvedExpiryAt(record));
+}
 function invalidatePreload(){
   /* Keep a resolved stream only when it belongs to the track that is now
      becoming active. Clearing the spare element here used to discard the
      very buffer that the next-track resolver had just prepared. */
   const keepResolvedNext=!!(preResolvedNext&&currentTrack&&
-    preResolvedNext.key===trackKey(currentTrack)&&preResolvedNext.fmt&&preResolvedNext.fmt.url&&
-    Date.now()-preResolvedNext.at<120000);
+    preResolvedNext.key===trackKey(currentTrack)&&isPreResolvedFresh(preResolvedNext));
   if(!keepResolvedNext)preResolvedNext=null;
   aheadSeq++;
   prematchSeq++;
@@ -2650,7 +2660,7 @@ function preloadResolvedAudio(record){
         prebufferLimited:false,limitedReason:"",primePromise:null,primeCancel:null,
         primeAttempts:0,primeError:"",primeReason:"pending",bufferWatchCleanup:null,
         blobTimer:null,blobController:null,blobUrl:"",blobBytes:0,blobMs:null,
-        blobStatus:"not-started",blobError:"",expiresAt:record.at+120000
+        blobStatus:"not-started",blobError:"",expiresAt:preResolvedExpiryAt(record)
       };
       aheadCache.set(record.key,rec);
     }else{
@@ -2699,8 +2709,7 @@ async function prematchNextTrack(){
     nt=nextQueueIndex!=null?queue[nextQueueIndex]:(queue[qIndex+1]||null);
     if(!nt)return;
     key=trackKey(nt);
-    if(preResolvedNext&&preResolvedNext.key===key&&
-       Date.now()-preResolvedNext.at<120000&&preResolvedNext.fmt&&preResolvedNext.fmt.url){
+    if(preResolvedNext&&preResolvedNext.key===key&&isPreResolvedFresh(preResolvedNext)){
       preloadResolvedAudio(preResolvedNext);
       return;
     }
@@ -2829,7 +2838,7 @@ async function playAt(index,{fromHistory=false}={}){
   const rec=getNetEasePlugin()||{platform:"worker-only"};
   try{
     const aheadRecord=preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&
-      Date.now()-preResolvedNext.at<120000?preResolvedNext:null;
+      isPreResolvedFresh(preResolvedNext)?preResolvedNext:null;
     if(aheadRecord&&aheadRecord.provider==="youtube"){
       preResolvedNext=null;
       const preparedEl=nextAudioEl&&
@@ -2844,7 +2853,7 @@ async function playAt(index,{fromHistory=false}={}){
       return;
     }
     if(preResolvedNext&&preResolvedNext.key===trackKey(currentTrack)&&
-       Date.now()-preResolvedNext.at>=120000)preResolvedNext=null;
+       !isPreResolvedFresh(preResolvedNext))preResolvedNext=null;
     let choice=null;
     const cacheEntry=S.match[trackKey(currentTrack)];
     const saved=cacheEntry&&cacheEntry.pluginChoice;
@@ -2876,7 +2885,7 @@ async function playAt(index,{fromHistory=false}={}){
     let fmt=null,preResolvedRecord=null;
     if(preResolvedNext&&preResolvedNext.provider!=="youtube"&&preResolvedNext.key===trackKey(currentTrack)){
       const ageMs=Date.now()-preResolvedNext.at;
-      if(ageMs<120000){
+      if(isPreResolvedFresh(preResolvedNext)){
         preResolvedRecord=preResolvedNext;
         fmt=preResolvedRecord.fmt;preResolvedNext=null;
         diagSteps.push({stage:"pre-resolved-cache",status:"hit",ageMs,source:fmt&&fmt.source||"unknown"});
