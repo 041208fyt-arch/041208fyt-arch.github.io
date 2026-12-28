@@ -2542,19 +2542,25 @@ async function prematchNextNetease(){
     const _ni=planAheadIndices(1)[0];const nt=_ni!=null?queue[_ni]:(queue[qIndex+1]||null);
     if(!nt)return;
     const key=trackKey(nt),rec=getNetEasePlugin();if(!rec)return;
-    const cached=S.match[key]&&S.match[key].pluginChoice;
-    if(cached&&cached.pluginPlatform===rec.platform&&scoreMusicFreeCandidate(nt,cached).accepted)return;
-    if(cached){delete S.match[key].pluginChoice;save()}
-    const query=(nt.title||"")+" "+(nt.artist||"");
-    const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [query.trim(),1,"music"],{timeoutMs:15000});
-    const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const best=bestMusicFreeCandidate(nt,items.slice(0,20),rec);
+    const cacheEntry=S.match[key]||{};
+    const cached=cacheEntry.pluginChoice;
+    if(cached&&cached.pluginPlatform===rec.platform&&
+       (cacheEntry.pluginChoiceManual===true||scoreMusicFreeCandidate(nt,cached).accepted))return;
+    if(cached){delete cacheEntry.pluginChoice;delete cacheEntry.pluginChoiceManual;save()}
+    const found=await searchMusicFreeCandidates(nt,rec,{maxPages:3});
+    const best=found.ranked.find(entry=>entry.match.accepted);
+    cacheEntry.matchDiagnostics={
+      queries:found.queries,pagesFetched:found.pagesFetched,candidateCount:found.candidateCount,
+      top:found.ranked.slice(0,5).map(entry=>({title:entry.item.title,artist:entry.item.artist,
+        score:entry.match.score,accepted:entry.match.accepted}))
+    };
     if(best){
-      S.match[key]=S.match[key]||{candidates:[],idx:0};
-      S.match[key].pluginChoice=best.item;save();
+      S.match[key]=cacheEntry;
+      cacheEntry.pluginChoice=best.item;cacheEntry.pluginChoiceManual=false;save();
+    }else if(cacheEntry.matchDiagnostics) {
+      S.match[key]=cacheEntry;save();
     }
-  }catch(e){}
+  }catch(error){}
 }
 function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
   /* YouTube-specific next-track preloading is intentionally disabled:
