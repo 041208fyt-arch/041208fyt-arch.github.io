@@ -1744,6 +1744,7 @@ document.addEventListener("pointerdown",unlockAudio,{passive:true});
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[];
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
 let lyricsData=null,lyricsForKey="",lyricIdx=-1,matchSeq=0,preloadPendingKey="",preloadState=null,plannedNextIndex=-1,preloadController=null;
+let versionSearchSeq=0,versionSearchController=null;
 let aheadCache=new Map(),aheadPending=new Map(),plannedAhead=[],aheadSeq=0,preloadDiagnostics=new Map();
 let currentSwitchDiag=null,lastSwitchDiagText="";
 
@@ -2498,6 +2499,9 @@ function preloadNextTrack(){setTimeout(prematchNextNetease,6000);
 }
 async function playAt(index,{fromHistory=false}={}){
   if(index<0||index>=queue.length)return;
+  // Invalidate any manual-version search tied to the track being left.
+  versionSearchSeq++;
+  if(versionSearchController){versionSearchController.abort();versionSearchController=null;}
   if(activeMatchController)activeMatchController.abort();
   const controller=new AbortController();
   activeMatchController=controller;
@@ -2619,37 +2623,59 @@ function togglePlay(){
   if(playerState===1)pauseCurrent();else resumeCurrent();
 }
 async function changeVersion(){
-  if(!currentTrack)return;
+  const requestedTrack=currentTrack;
+  if(!requestedTrack)return;
+  const key=trackKey(requestedTrack);
+  const seq=++versionSearchSeq;
+  if(versionSearchController)versionSearchController.abort();
+  const controller=new AbortController();
+  versionSearchController=controller;
+  const isCurrent=()=>seq===versionSearchSeq&&currentTrack===requestedTrack&&!controller.signal.aborted;
+
   const rec=getNetEasePlugin();
   if(!rec){toast("网易云插件未启用");return}
-  const key=trackKey(currentTrack);
   busy("搜索网易云版本…");
   try{
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:15000});
+      [(requestedTrack.title||"")+" "+(requestedTrack.artist||""),1,"music"],
+      {signal:controller.signal,timeoutMs:15000});
+    if(!isCurrent())return;
+
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const ranked=rankMusicFreeCandidates(currentTrack,items.slice(0,20),rec);
+    const ranked=rankMusicFreeCandidates(requestedTrack,items.slice(0,20),rec);
+    // Keep the existing candidate acceptance and ranking rules unchanged.
     const mapped=ranked.filter(entry=>entry.match.accepted).map(entry=>entry.item);
     if(!mapped.length){toast("没有找到歌名和主歌手都足够一致的版本",4200);return}
     const current=(S.match[key]||{}).pluginChoice;
-    openSheet("选择网易云版本",currentTrack.title+" · "+(currentTrack.artist||""),
+    openSheet("选择网易云版本",requestedTrack.title+" · "+(requestedTrack.artist||""),
       mapped.map(item=>({
         label:(current&&String(current.id)===String(item.id)?"● ":"○ ")+
           item.artist+" — "+String(item.title||"").slice(0,45),
         fn:async()=>{
+          if(!isCurrent())return;
           busy("网易云版本加载中…");
           try{
-            const fmt=await resolveMusicFreeMedia(item);
+            const fmt=await resolveMusicFreeMedia(item,controller.signal);
+            if(!isCurrent())return;
             S.match[key]=S.match[key]||{candidates:[],idx:0};
             S.match[key].pluginChoice=item;save();
             currentProviderId=item.providerId;currentVideoId=item.uri||item.id;
             startAudio(fmt,currentVideoId,0);toast("已切换网易云版本");
-          }catch(error){toast("网易云版本播放失败："+(error.message||""))}
-          finally{busy(null)}
+            if(versionSearchController===controller)versionSearchController=null;
+          }catch(error){
+            if(isCurrent()&&error?.name!=="AbortError")
+              toast("网易云版本播放失败："+(error.message||""));
+          }finally{
+            if(seq===versionSearchSeq)busy(null);
+          }
         }
       })));
-  }catch(error){toast("网易云版本搜索失败："+(error.message||""))}
-  finally{busy(null)}
+  }catch(error){
+    if(isCurrent()&&error?.name!=="AbortError")
+      toast("网易云版本搜索失败："+(error.message||""));
+  }finally{
+    if(seq===versionSearchSeq)busy(null);
+  }
 }
 /* Album art priority: iTunes -> Deezer -> Spotify cover -> YT thumb.
    Search results carry a YouTube thumbnail; never prefer it. */
