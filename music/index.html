@@ -289,7 +289,13 @@ body.paused .bars i{animation-play-state:paused}
 .q-row .tt{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .q-row .ta{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .q-row.cur .tt{color:var(--green)}
-.q-move{width:34px;height:40px;color:var(--sub);font-size:15px;flex:none}
+.q-drag-handle{
+  width:36px;height:48px;display:grid;place-items:center;flex:none;color:rgba(255,255,255,.62);
+  border-radius:8px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;
+}
+.q-drag-handle svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.q-drag-handle:active{color:#fff;cursor:grabbing}
+.q-row.dragging{opacity:.62;background:rgba(255,255,255,.09);border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.32)}
 /* sheet + toast + spinner */
 #sheet-mask{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:80;opacity:0;pointer-events:none;transition:opacity .25s}
 #sheet-mask.on{opacity:1;pointer-events:auto}
@@ -1154,6 +1160,84 @@ function mapMusicFreeItem(item,record){
     durationMs:duration>0?duration*1000:Number(item.durationMs||0),
     cover:artwork
   };
+}
+
+function normalizeMusicMatchText(value){
+  return String(value||"").normalize("NFKD").toLowerCase()
+    .replace(/[\u0300-\u036f]/g,"")
+    .replace(/[^\p{L}\p{N}]+/gu,"");
+}
+function normalizeMusicMatchTitle(value){
+  return normalizeMusicMatchText(String(value||"")
+    .replace(/\s*\((?:feat(?:uring)?|ft|with)\.?[^)]*\)/ig,"")
+    .replace(/\s*[-–—]\s*(?:feat(?:uring)?|ft)\.?\s+.+$/ig,""));
+}
+function splitMusicMatchArtists(value){
+  const source=Array.isArray(value)?value:[value];
+  return source.flatMap(part=>{
+    const raw=part&&typeof part==="object"?(part.name||part.artistName||""):part;
+    return String(raw||"").split(/\s*(?:,|，|、|&|;|\+)\s*|\s+(?:feat(?:uring)?|ft\.?|with)\s+/i);
+  }).map(normalizeMusicMatchText).filter(name=>name&&name!=="unknownartist"&&name!=="未知歌手");
+}
+function musicTitleSimilarity(a,b){
+  if(!a||!b)return 0;
+  if(a===b)return 1;
+  const bigrams=value=>{
+    const out=new Map();
+    for(let i=0;i<value.length-1;i++){const gram=value.slice(i,i+2);out.set(gram,(out.get(gram)||0)+1)}
+    return out;
+  };
+  const aa=bigrams(a),bb=bigrams(b);let overlap=0;
+  aa.forEach((count,key)=>{overlap+=Math.min(count,bb.get(key)||0)});
+  const dice=2*overlap/Math.max(1,(a.length-1)+(b.length-1));
+  const ta=new Set(a.match(/[\p{L}\p{N}]{2,}/gu)||[]),tb=new Set(b.match(/[\p{L}\p{N}]{2,}/gu)||[]);
+  let common=0;ta.forEach(token=>{if(tb.has(token))common++});
+  const tokenScore=common/Math.max(1,Math.max(ta.size,tb.size));
+  return Math.max(dice,tokenScore);
+}
+function scoreMusicFreeCandidate(wanted,candidate){
+  const wantedTitle=normalizeMusicMatchTitle(wanted&&wanted.title);
+  const candidateTitle=normalizeMusicMatchTitle(candidate&&candidate.title);
+  const titleSimilarity=musicTitleSimilarity(wantedTitle,candidateTitle);
+  const wantedArtists=splitMusicMatchArtists(wanted&&wanted.artist);
+  const candidateArtists=splitMusicMatchArtists(candidate&&candidate.artist);
+  const primaryArtist=wantedArtists[0]||"";
+  const primaryArtistMatch=!!primaryArtist&&candidateArtists.includes(primaryArtist);
+  const overlap=wantedArtists.filter(name=>candidateArtists.includes(name)).length;
+  let score=titleSimilarity===1?75:titleSimilarity>=.9?62:titleSimilarity>=.82?48:titleSimilarity>=.7?25:0;
+  if(primaryArtistMatch)score+=68;
+  else if(primaryArtist)score-=100;
+  if(wantedArtists.length>1)score+=Math.max(0,overlap-1)*10;
+  if(wantedArtists.length>1&&overlap===wantedArtists.length)score+=8;
+  const wantedDuration=Number(wanted&&wanted.durationMs)||0;
+  const candidateDuration=Number(candidate&&candidate.durationMs)||0;
+  const durationDiff=wantedDuration&&candidateDuration?Math.abs(wantedDuration-candidateDuration)/1000:null;
+  if(durationDiff!==null){
+    if(durationDiff<=3)score+=20;
+    else if(durationDiff<=8)score+=14;
+    else if(durationDiff<=15)score+=6;
+    else if(durationDiff>25)score-=25;
+  }
+  const versionFlags=/\b(live|remix|acoustic|instrumental|karaoke|nightcore|slowed|sped\s*up|radio\s*edit|demo)\b|现场|混音|伴奏|翻唱|加速|降速/i;
+  const wantedVersion=(String(wanted&&wanted.title||"")+" "+String(wanted&&wanted.album||"")).match(versionFlags);
+  const candidateVersion=(String(candidate&&candidate.title||"")+" "+String(candidate&&candidate.album||"")).match(versionFlags);
+  if(candidateVersion&&!wantedVersion)score-=32;
+  const titlePass=titleSimilarity>=.82;
+  const artistPass=primaryArtist?primaryArtistMatch:
+    (!wantedArtists.length&&titleSimilarity===1&&durationDiff!==null&&durationDiff<=8);
+  const accepted=titlePass&&artistPass&&score>=112;
+  return{score,titleSimilarity,primaryArtistMatch,artistOverlap:overlap,durationDiff,accepted};
+}
+function rankMusicFreeCandidates(wanted,items,record){
+  return (Array.isArray(items)?items:[])
+    .map(raw=>mapMusicFreeItem(raw,record))
+    .filter(Boolean)
+    .map(item=>({item,match:scoreMusicFreeCandidate(wanted,item)}))
+    .sort((a,b)=>b.match.score-a.match.score);
+}
+function bestMusicFreeCandidate(wanted,items,record){
+  const ranked=rankMusicFreeCandidates(wanted,items,record);
+  return ranked.find(entry=>entry.match.accepted)||null;
 }
 
 function registerMusicFreeProvider(record){
@@ -2225,25 +2309,18 @@ async function prematchNextNetease(){
     if(localStorage.getItem("mm-src-pri2")==="yt")return;
     const _ni=planAheadIndices(1)[0];const nt=_ni!=null?queue[_ni]:(queue[qIndex+1]||null);
     if(!nt)return;
-    const key=trackKey(nt);
-    if(S.match[key]&&S.match[key].pluginChoice)return;
-    const rec=getNetEasePlugin();if(!rec)return;
+    const key=trackKey(nt),rec=getNetEasePlugin();if(!rec)return;
+    const cached=S.match[key]&&S.match[key].pluginChoice;
+    if(cached&&cached.pluginPlatform===rec.platform&&scoreMusicFreeCandidate(nt,cached).accepted)return;
+    if(cached){delete S.match[key].pluginChoice;save()}
+    const query=(nt.title||"")+" "+(nt.artist||"");
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-      [(nt.title||"")+" "+(nt.artist||""),1,"music"],{timeoutMs:15000});
+      [query.trim(),1,"music"],{timeoutMs:15000});
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const mapped=items.slice(0,5).map(it=>mapMusicFreeItem(it,rec)).filter(Boolean);
-    const norm=x=>String(x||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
-    const wt=norm(nt.title),wa=norm((nt.artist||"").split(",")[0]);
-    const score=m=>{let sc=0;const t=norm(m.title),a=norm(m.artist),raw=(m.title+" "+m.artist).toLowerCase();
-      if(t===wt)sc+=50;else if(t.includes(wt)||wt.includes(t))sc+=25;
-      if(wa&&a.includes(wa))sc+=40;
-      if(/explicit|成人|脏版/.test(raw))sc+=15;
-      if(/clean|消音|censored|radio edit|伴奏|instrumental|karaoke|cover|翻唱|live|现场|remix|sped|slowed|nightcore|抖音|片段/.test(raw))sc-=60;
-      return sc};
-    mapped.sort((x,y)=>score(y)-score(x));
-    if(mapped[0]&&score(mapped[0])>=20){
+    const best=bestMusicFreeCandidate(nt,items.slice(0,20),rec);
+    if(best){
       S.match[key]=S.match[key]||{candidates:[],idx:0};
-      S.match[key].pluginChoice=mapped[0];save();
+      S.match[key].pluginChoice=best.item;save();
     }
   }catch(e){}
 }
@@ -2279,8 +2356,15 @@ async function playAt(index,{fromHistory=false}={}){
   }
   try{
     let choice=null;
-    const saved=(S.match[trackKey(currentTrack)]||{}).pluginChoice;
-    if(saved&&saved.pluginPlatform===rec.platform)choice=saved;
+    const cacheEntry=S.match[trackKey(currentTrack)];
+    const saved=cacheEntry&&cacheEntry.pluginChoice;
+    if(saved&&saved.pluginPlatform===rec.platform&&scoreMusicFreeCandidate(currentTrack,saved).accepted){
+      choice=saved;
+    }else if(saved){
+      // Drop previously cached weak matches (including title-only false positives).
+      delete cacheEntry.pluginChoice;save();
+    }
+    // A track selected directly from this MusicFree provider is an explicit user choice.
     if(!choice&&String(currentTrack.providerId||"")==="musicfree:"+rec.platform&&
        currentTrack.pluginPlatform===rec.platform)choice=currentTrack;
 
@@ -2290,29 +2374,10 @@ async function playAt(index,{fromHistory=false}={}){
         [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:15000});
       if(seq!==matchSeq||controller.signal.aborted)return;
       const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-      const mapped=items.slice(0,12).map(item=>mapMusicFreeItem(item,rec)).filter(Boolean);
-      const norm=value=>String(value||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
-      const wantedTitle=norm(currentTrack.title);
-      const wantedArtist=norm((currentTrack.artist||"").split(",")[0]);
-      const wantedDuration=Number(currentTrack.durationMs)||0;
-      const score=item=>{
-        let points=0;
-        const title=norm(item.title),artist=norm(item.artist);
-        const raw=(item.title+" "+item.artist).toLowerCase();
-        if(title===wantedTitle)points+=55;
-        else if(title.includes(wantedTitle)||wantedTitle.includes(title))points+=25;
-        if(wantedArtist&&artist.includes(wantedArtist))points+=40;
-        if(wantedDuration&&item.durationMs){
-          const diff=Math.abs(item.durationMs-wantedDuration)/1000;
-          if(diff<=3)points+=20;else if(diff<=8)points+=10;else if(diff>20)points-=25;
-        }
-        if(/clean|消音|censored|radio edit|伴奏|instrumental|karaoke|cover|翻唱|live|现场|remix|sped|slowed|nightcore|抖音|片段/.test(raw))points-=60;
-        return points;
-      };
-      mapped.sort((a,b)=>score(b)-score(a));
-      choice=mapped[0]&&score(mapped[0])>=40?mapped[0]:null;
+      const best=bestMusicFreeCandidate(currentTrack,items.slice(0,20),rec);
+      choice=best?best.item:null;
     }
-    if(!choice)throw new Error("网易云没有找到足够匹配的版本");
+    if(!choice)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
     const fmt=await resolveMusicFreeMedia(choice,controller.signal);
     if(seq!==matchSeq||controller.signal.aborted)return;
     const key=trackKey(currentTrack);
@@ -2394,8 +2459,9 @@ async function changeVersion(){
     const result=await MusicFreePluginRuntime.call(rec.platform,"search",
       [(currentTrack.title||"")+" "+(currentTrack.artist||""),1,"music"],{timeoutMs:15000});
     const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
-    const mapped=items.slice(0,12).map(item=>mapMusicFreeItem(item,rec)).filter(Boolean);
-    if(!mapped.length){toast("网易云没有返回可选版本");return}
+    const ranked=rankMusicFreeCandidates(currentTrack,items.slice(0,20),rec);
+    const mapped=ranked.filter(entry=>entry.match.accepted).map(entry=>entry.item);
+    if(!mapped.length){toast("没有找到歌名和主歌手都足够一致的版本",4200);return}
     const current=(S.match[key]||{}).pluginChoice;
     openSheet("选择网易云版本",currentTrack.title+" · "+(currentTrack.artist||""),
       mapped.map(item=>({
@@ -3112,30 +3178,91 @@ function syncNowPlaying(){
   $("#t-dur").textContent=t.durationMs?fmtDur(t.durationMs):"0:00";
   syncPlayButtons();syncLikeButtons();syncModeButtons();updateMediaSession();
 }
+function applyQueueDOMOrder(oldIndices){
+  if(!Array.isArray(oldIndices)||oldIndices.length!==queue.length)return;
+  const unique=new Set(oldIndices);
+  if(unique.size!==queue.length||oldIndices.some(i=>!Number.isInteger(i)||i<0||i>=queue.length))return;
+  const previous=queue.slice(),next=oldIndices.map(i=>previous[i]);
+  if(oldIndices.every((value,index)=>value===index))return;
+  const newIndexByOld=new Map();oldIndices.forEach((oldIndex,newIndex)=>newIndexByOld.set(oldIndex,newIndex));
+  queue=next;
+  if(newIndexByOld.has(qIndex))qIndex=newIndexByOld.get(qIndex);
+  playedSet=new Set([...playedSet].map(index=>newIndexByOld.has(index)?newIndexByOld.get(index):index));
+  history=history.map(index=>newIndexByOld.has(index)?newIndexByOld.get(index):index);
+  invalidatePreload();saveLast();renderQueue();
+  if(playerState===1)preloadNextTrack();
+}
+function bindQueueDrag(body){
+  if(body.dataset.dragBound==="1")return;
+  body.dataset.dragBound="1";
+  let pending=null,drag=null;
+  const clearPending=()=>{
+    if(pending&&pending.timer)clearTimeout(pending.timer);
+    pending=null;
+  };
+  const finish=()=>{
+    clearPending();
+    if(!drag)return;
+    const active=drag;drag=null;
+    active.row.classList.remove("dragging");
+    const order=[...body.querySelectorAll(".q-row")].map(row=>Number(row.dataset.queueIndex));
+    applyQueueDOMOrder(order);
+  };
+  body.addEventListener("pointerdown",event=>{
+    const handle=event.target.closest("[data-qdrag]");
+    if(!handle)return;
+    if(event.button!=null&&event.button!==0)return;
+    const row=handle.closest(".q-row");if(!row)return;
+    clearPending();
+    const state={pointerId:event.pointerId,handle,row,startX:event.clientX,startY:event.clientY,timer:null};
+    pending=state;
+    state.timer=setTimeout(()=>{
+      if(pending!==state)return;
+      pending=null;drag=state;row.classList.add("dragging");
+      try{handle.setPointerCapture(event.pointerId)}catch(e){}
+    },170);
+  });
+  body.addEventListener("pointermove",event=>{
+    if(pending&&event.pointerId===pending.pointerId){
+      if(Math.hypot(event.clientX-pending.startX,event.clientY-pending.startY)>9)clearPending();
+      return;
+    }
+    if(!drag||event.pointerId!==drag.pointerId)return;
+    event.preventDefault();
+    const rows=[...body.querySelectorAll(".q-row")].filter(row=>row!==drag.row);
+    const before=rows.find(row=>event.clientY<row.getBoundingClientRect().top+row.getBoundingClientRect().height/2);
+    if(before)body.insertBefore(drag.row,before);else body.appendChild(drag.row);
+    const rect=body.getBoundingClientRect(),edge=44;
+    if(event.clientY<rect.top+edge)body.scrollTop-=Math.max(6,(rect.top+edge-event.clientY)*.22);
+    else if(event.clientY>rect.bottom-edge)body.scrollTop+=Math.max(6,(event.clientY-(rect.bottom-edge))*.22);
+  },{passive:false});
+  body.addEventListener("pointerup",event=>{
+    if(pending&&event.pointerId===pending.pointerId)clearPending();
+    else if(drag&&event.pointerId===drag.pointerId)finish();
+  });
+  body.addEventListener("pointercancel",event=>{
+    if(pending&&event.pointerId===pending.pointerId)clearPending();
+    else if(drag&&event.pointerId===drag.pointerId)finish();
+  });
+  body.addEventListener("lostpointercapture",event=>{
+    if(drag&&event.pointerId===drag.pointerId)finish();
+  });
+}
 function renderQueue(){
   const body=$("#queue-body");
+  bindQueueDrag(body);
   if(!queue.length){body.innerHTML='<p class="sub">队列是空的</p>';return}
   body.innerHTML=queue.map((t,i)=>`
-    <div class="q-row ${i===qIndex?"cur":""}">
+    <div class="q-row ${i===qIndex?"cur":""}" data-queue-index="${i}">
       ${coverImg(t)}
       <div class="meta" data-qplay="${i}"><div class="tt">${esc(t.title)}</div>
       <div class="ta">${esc(t.artist||"")}</div></div>
-      <button class="q-move" data-qup="${i}">↑</button>
-      <button class="q-move" data-qdown="${i}">↓</button>
+      <button class="q-drag-handle" type="button" data-qdrag="${i}" aria-label="按住拖动调整播放顺序">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"/></svg>
+      </button>
     </div>`).join("");
   observeArt(body,queue);
   body.querySelectorAll("[data-qplay]").forEach(el=>el.onclick=()=>playAt(+el.dataset.qplay));
-  body.querySelectorAll("[data-qup]").forEach(el=>el.onclick=()=>moveQueue(+el.dataset.qup,-1));
-  body.querySelectorAll("[data-qdown]").forEach(el=>el.onclick=()=>moveQueue(+el.dataset.qdown,1));
-}
-function moveQueue(i,dir){
-  const j=i+dir;if(j<0||j>=queue.length)return;
-  [queue[i],queue[j]]=[queue[j],queue[i]];
-  if(qIndex===i)qIndex=j;else if(qIndex===j)qIndex=i;
-  playedSet=new Set([...playedSet].map(x=>x===i?j:x===j?i:x));
-  history=history.map(x=>x===i?j:x===j?i:x);
-  invalidatePreload();renderQueue();saveLast();
-  if(playerState===1)preloadNextTrack();
 }
 /* bottom sheet */
 function openSheet(title,sub,items){
@@ -3467,6 +3594,7 @@ function init(){
   window.__app={S,doImport,doSearch,openPlaylist,startQueue,playAt,
     get queue(){return queue},get qIndex(){return qIndex},
     get currentTrack(){return currentTrack},get currentVideoId(){return currentVideoId},
+    scoreMusicFreeCandidate,rankMusicFreeCandidates,applyQueueDOMOrder,
     get playerState(){return playerState},get playMode(){return playMode},
     get qualityLabel(){return qualityLabel},get audioEl(){return audioEl},get nextAudioEl(){return nextAudioEl},get preloadState(){return preloadState},get plannedNextIndex(){return plannedNextIndex},get aheadCache(){return aheadCache},get aheadPending(){return aheadPending},get plannedAhead(){return plannedAhead},planAheadIndices,updatePreloadIndicator,YouTubeSource,setMarquee,displayCover,invalidatePreload,preloadNextTrack};
 }
