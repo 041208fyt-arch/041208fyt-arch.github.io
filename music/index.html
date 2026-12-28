@@ -2650,7 +2650,9 @@ async function playAt(index,{fromHistory=false}={}){
       if(seq!==matchSeq||controller.signal.aborted)return;
       currentProviderId="youtube";currentVideoId=backup.videoId;
       startAudio(backupFormat,backup.videoId,0);
-      toast("网易云不可用，已切换 YouTube 备用音源",4500);
+      const neteaseFailureReason=String(error&&error.message||error||"未知错误").replace(/\s+/g," ").slice(0,110);
+      console.warn("[My Music] 网易云匹配失败，切换 YouTube 备用音源：",error);
+      toast("网易云失败："+neteaseFailureReason+"；已切换 YouTube 备用音源",7000);
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
       setTrackLoading(false);
