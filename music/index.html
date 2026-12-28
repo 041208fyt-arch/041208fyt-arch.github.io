@@ -752,6 +752,32 @@ const Net={
    On transport/5xx failures skip every Worker route briefly and let the
    client fallback start, rather than waiting repeatedly on the same host. */
 const WORKER_BASE="https://my-music-resolver.theo-music-66fef5.workers.dev";
+const WORKER_CLIENT_ID=(()=>{
+  const storageKey="mm-worker-client-id-v1";
+  const valid=value=>/^[a-f0-9]{32}$/i.test(String(value||""));
+  const create=()=>{
+    try{
+      const bytes=new Uint8Array(16);
+      if(window.crypto&&typeof window.crypto.getRandomValues==="function"){
+        window.crypto.getRandomValues(bytes);
+        return Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("");
+      }
+    }catch(error){}
+    return (Date.now().toString(16)+
+      Math.random().toString(16).slice(2)+
+      Math.random().toString(16).slice(2)).slice(0,32).padEnd(32,"0");
+  };
+  try{
+    let value=localStorage.getItem(storageKey);
+    if(!valid(value)){value=create();localStorage.setItem(storageKey,value)}
+    return value;
+  }catch(error){return create()}
+})();
+function workerRequestUrl(path){
+  const url=new URL(WORKER_BASE+path);
+  url.searchParams.set("cid",WORKER_CLIENT_ID);
+  return url.href;
+}
 function streamUrl(u){return u}
 let workerFailures=0,workerCircuitUntil=0;
 function noteWorkerFailure(error,timedOut){
@@ -773,7 +799,7 @@ async function workerGet(path,{signal=null,timeoutMs=4200}={}){
   const id=setTimeout(()=>{timedOut=true;c.abort()},timeoutMs),abort=()=>c.abort();
   if(signal){if(signal.aborted)c.abort();else signal.addEventListener("abort",abort,{once:true})}
   try{
-    const res=await fetch(WORKER_BASE+path,{signal:c.signal,cache:"no-store"});
+    const res=await fetch(workerRequestUrl(path),{signal:c.signal,cache:"no-store"});
     if(!res.ok){const error=new Error("worker "+res.status);error.status=res.status;throw error}
     let data;
     try{data=await res.json()}catch(error){error.transient=true;throw error}
@@ -2415,7 +2441,7 @@ async function resolveAhead(index,seq){
           let timedOut=false;
           const timeout=setTimeout(()=>{timedOut=true;aborter.abort()},30000);
           try{
-            const r=await fetch(WORKER_BASE+"/stream?u="+encodeURIComponent(fmt.url),{
+            const r=await fetch(workerRequestUrl("/stream?u="+encodeURIComponent(fmt.url)),{
               method:"GET",cache:"no-store",signal:aborter.signal
             });
             if(!r.ok){
@@ -4161,7 +4187,7 @@ document.addEventListener("DOMContentLoaded",init);
     if(!m){toast("没识别到网易云歌单 ID");return}
     busy("导入网易云歌单中…");
     try{
-      var r=await fetch(WORKER_BASE+"/netease-playlist?id="+m[1],{});
+      var r=await fetch(workerRequestUrl("/netease-playlist?id="+m[1]),{});
       var d=await r.json();
       if(!r.ok||!d.tracks||!d.tracks.length)throw new Error(d.error||"歌单为空或不公开");
       S.playlists.unshift({id:uid(),name:d.name||"网易云歌单",cover:d.cover||"",tracks:d.tracks,source:"netease"});
