@@ -1394,6 +1394,16 @@ async function resolveMusicFreeMedia(track,signal){
   }
   if(!media&&item.url)media={url:item.url};
   if(!media){
+    const srcId0=(item.extra&&(item.extra.url_id||item.extra.id))||item.id;
+    const srcName0=item.extra&&item.extra.source;
+    if(srcName0==="netease"&&/^\d+$/.test(String(srcId0||""))){
+      try{
+        const d=await workerGet("/netease-url?id="+srcId0,{signal,timeoutMs:9000});
+        if(d&&d.url)media={url:d.url};
+      }catch(e){}
+    }
+  }
+  if(!media){
     const plugin=MusicFreePluginRuntime.get(platform);
     if(!plugin||!Array.isArray(plugin.methods)||!plugin.methods.includes("getMediaSource"))
       throw new Error("该插件没有实现 getMediaSource，无法提供在线播放地址");
