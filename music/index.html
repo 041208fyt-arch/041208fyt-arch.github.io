@@ -775,7 +775,7 @@ const Net={
 /* Cloudflare Worker resolver with a short circuit breaker.
    On transport/5xx failures skip every Worker route briefly and let the
    client fallback start, rather than waiting repeatedly on the same host. */
-const WORKER_BASE="https://my-music-resolver.theo-music-66fef5.workers.dev";
+const WORKER_BASE=location.hostname.endsWith("pages.dev")?location.origin+"/api":"https://my-music-resolver.theo-music-66fef5.workers.dev";
 function streamUrl(u){return u}
 const WORKER_KEY="NOzC8J4ak70c4jly2Dh1B9iAP3cMlO0d";
 let workerFailures=0,workerCircuitUntil=0;
