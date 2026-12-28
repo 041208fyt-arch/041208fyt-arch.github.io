@@ -888,11 +888,16 @@ async function handleNeteaseUrl(origin, url) {
       return d && d.url ? d.url : null;
     },
     async () => {
-      const r = await fetch("https://api.injahow.cn/meting/?type=url&id=" + id + "&server=netease",
-        { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(6000) });
-      const d = await r.json().catch(() => null);
-      const u = d && (d.url || (d.data && d.data.url));
-      return u || null;
+      const r = await fetch("https://api.injahow.cn/meting/?server=netease&type=url&id=" + id,
+        { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
+      const loc = r.headers.get("Location") || "";
+      return loc.includes(".mp3") ? loc : null;
+    },
+    async () => {
+      const r = await fetch("https://api.qijieya.cn/meting/?server=netease&type=url&id=" + id,
+        { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
+      const loc = r.headers.get("Location") || "";
+      return loc.includes(".mp3") ? loc : null;
     }
   ];
   const winner = await new Promise(resolve => {
