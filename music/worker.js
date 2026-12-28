@@ -934,6 +934,22 @@ async function handleUnblock(origin, url) {
   return jsonResponse(origin, 200, { url: loc, source: "kuwo", title: best.SONGNAME, artist: best.ARTIST });
 }
 
+async function handleNeteaseSearch(origin, url) {
+  const q = url.searchParams.get("q") || "";
+  if (!q) return errorResponse(origin, 400, "bad_q", "缺少搜索词");
+  const r = await fetch("https://music.163.com/api/v1/search/get?s=" + encodeURIComponent(q) + "&type=1&offset=0&limit=20",
+    { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }, signal: AbortSignal.timeout(6000) });
+  const d = await r.json().catch(() => null);
+  const songs = (d && d.result && d.result.songs) || [];
+  return jsonResponse(origin, 200, { songs: songs.map(s => ({
+    id: String(s.id), title: s.name || "",
+    artist: (s.artists || []).map(a => a.name).join(" / "),
+    duration: Math.round((s.duration || 0) / 1000),
+    album: (s.album && s.album.name) || "",
+    cover: (s.album && s.album.picUrl) || ""
+  })) });
+}
+
 export default {
   async fetch(request, env, ctx) { globalThis.__env = env;
     const url = new URL(request.url);
@@ -959,6 +975,9 @@ export default {
       return errorResponse(origin, 429, "rate_limited", "请求太频繁，稍后再试");
 
     try {
+      if (url.pathname === "/netease-search") {
+        return await handleNeteaseSearch(origin, url);
+      }
       if (url.pathname === "/unblock") {
         return await handleUnblock(origin, url);
       }

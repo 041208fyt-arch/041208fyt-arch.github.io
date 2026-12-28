@@ -2567,10 +2567,17 @@ async function playAt(index,{fromHistory=false}={}){
     let rankedChoices=[];
     if(!choice){
       const query=(currentTrack.title||"")+" "+(currentTrack.artist||"");
-      const result=await MusicFreePluginRuntime.call(rec.platform,"search",
-        [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:9000});
+      let items=[];
+      try{
+        const wd=await workerGet("/netease-search?q="+encodeURIComponent(query.trim()),{signal:controller.signal,timeoutMs:8000});
+        items=(wd.songs||[]).map(s=>({id:s.id,title:s.title,artist:s.artist,duration:s.duration,album:s.album,artwork:s.cover,extra:{source:"netease",url_id:s.id}}));
+      }catch(e){}
+      if(!items.length){
+        const result=await MusicFreePluginRuntime.call(rec.platform,"search",
+          [query.trim(),1,"music"],{signal:controller.signal,timeoutMs:9000});
+        items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
+      }
       if(seq!==matchSeq||controller.signal.aborted)return;
-      const items=Array.isArray(result)?result:(Array.isArray(result?.data)?result.data:[]);
       rankedChoices=rankMusicFreeCandidates(currentTrack,items.slice(0,60),rec)
         .filter(entry=>entry.match.accepted).map(entry=>entry.item);
       if(!rankedChoices.length){
