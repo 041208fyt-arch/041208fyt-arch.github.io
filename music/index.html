@@ -2766,6 +2766,37 @@ function updateMediaSession(){
 /* lyrics */
 let lyricsManualUntil=0,lyricsThemeSeq=0;
 const lyricsThemeCache=new Map();
+function adjustLyricsColorForContrast(color){
+  const linear=c=>{
+    c/=255;
+    return c<=.04045?c/12.92:Math.pow((c+.055)/1.055,2.4);
+  };
+  const getLuminance=value=>
+    .2126*linear(value.r)+.7152*linear(value.g)+.0722*linear(value.b);
+  const targetLuminance=.12;
+  let factor=1;
+  if(getLuminance(color)>targetLuminance){
+    let low=0,high=1;
+    for(let i=0;i<16;i++){
+      const mid=(low+high)/2;
+      const candidate={r:color.r*mid,g:color.g*mid,b:color.b*mid};
+      if(getLuminance(candidate)<=targetLuminance)low=mid;
+      else high=mid;
+    }
+    factor=low;
+  }
+  const adjusted={
+    r:Math.round(color.r*factor),
+    g:Math.round(color.g*factor),
+    b:Math.round(color.b*factor)
+  };
+  const luminance=getLuminance(adjusted);
+  return{
+    ...adjusted,
+    luminance,
+    whiteContrast:1.05/(luminance+.05)
+  };
+}
 function applyLyricsTheme(color){
   const panel=$("#panel-lyrics");if(!panel)return;
   if(!color){
@@ -2775,9 +2806,10 @@ function applyLyricsTheme(color){
     panel.style.setProperty("--lyrics-active-ink","#ffffff");
     return;
   }
-  const r=color.r,g=color.g,b=color.b;
-  const linear=c=>{c/=255;return c<=.04045?c/12.92:Math.pow((c+.055)/1.055,2.4)};
-  const luminance=.2126*linear(r)+.7152*linear(g)+.0722*linear(b);
+  // Keep the artwork hue, but constrain its luminance so active white lyrics
+  // remain readable even when the source cover is bright or pastel.
+  const readable=adjustLyricsColorForContrast(color);
+  const r=readable.r,g=readable.g,b=readable.b;
   panel.style.setProperty("--lyrics-bg","rgb("+r+","+g+","+b+")");
   panel.style.setProperty("--lyrics-bg-deep","rgb("+Math.round(r*.58)+","+Math.round(g*.58)+","+Math.round(b*.58)+")");
   panel.style.setProperty("--lyrics-glow","rgba("+r+","+g+","+b+",.26)");
