@@ -476,6 +476,13 @@ img{transition:opacity .25s}
 #mini{backdrop-filter:blur(26px) saturate(1.6);-webkit-backdrop-filter:blur(26px) saturate(1.6)}
 .fav-mark{color:var(--green);font-size:14px;flex:none}
 .pl-head{position:relative}
+
+/* visual batch restored */
+.home-chips{position:sticky;top:calc(var(--safe-t) + 2px);z-index:30;background:linear-gradient(180deg,rgba(18,18,18,.96),rgba(18,18,18,.88));backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding-top:10px;padding-bottom:10px}
+.track-row,.q-row{transition:background .15s}
+.track-row:active,.q-row:active{background:rgba(255,255,255,.06)}
+.q-sec{font-size:13px;font-weight:800;color:var(--sub);margin:14px 2px 6px;letter-spacing:.02em}
+.q-row.cur .tt{color:#fff}
 </style>
 </head>
 <body class="paused">
@@ -634,7 +641,12 @@ img{transition:opacity .25s}
 <div id="sheet"><div class="grab"></div><div id="sheet-body"></div></div>
 <div id="busy"><span class="spin"></span><span id="busy-text">加载中…</span></div>
 <div id="toast"></div>
-<script src="musicfree-plugin-runtime.js"></script>
+<script src="musicfree-plugin-runtime.js">
+(function(){var m=document.getElementById("mini");if(!m)return;var x0=null;
+m.addEventListener("touchstart",function(e){x0=e.touches[0].clientX},{passive:true});
+m.addEventListener("touchend",function(e){if(x0===null)return;var dx=e.changedTouches[0].clientX-x0;x0=null;
+if(dx<-60&&typeof nextTrack==="function")nextTrack();else if(dx>60&&typeof prevTrack==="function")prevTrack();},{passive:true});})();
+</script>
 <script>
 "use strict";
 (function(){
@@ -3848,7 +3860,7 @@ function renderQueue(){
   const body=$("#queue-body");
   bindQueueDrag(body);
   if(!queue.length){body.innerHTML='<p class="sub">队列是空的</p>';return}
-  body.innerHTML=queue.map((t,i)=>`
+  body.innerHTML=queue.map((t,i)=>`${i===qIndex?'<div class="q-sec">Now playing</div>':i===qIndex+1?'<div class="q-sec">Next up</div>':""}
     <div class="q-row ${i===qIndex?"cur":""}" data-queue-index="${i}">
       ${coverImg(t)}
       <div class="meta" data-qplay="${i}"><div class="tt">${esc(t.title)}</div>
