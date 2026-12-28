@@ -877,7 +877,7 @@ async function handleNeteaseUrl(origin, url) {
   const engines = [
     async () => {
       const r = await fetch("https://music.163.com/song/media/outer/url?id=" + id + ".mp3",
-        { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }, redirect: "manual" });
+        { headers: { "User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/" }, redirect: "manual", signal: AbortSignal.timeout(4000) });
       const loc = r.headers.get("Location") || "";
       return loc.includes(".mp3") && !loc.includes("404") ? loc : null;
     },
@@ -895,10 +895,12 @@ async function handleNeteaseUrl(origin, url) {
       return u || null;
     }
   ];
-  const results = await Promise.allSettled(engines.map(fn => fn()));
-  for (const r of results) {
-    if (r.status === "fulfilled" && r.value) return jsonResponse(origin, 200, { url: r.value });
-  }
+  const winner = await new Promise(resolve => {
+    let pending = engines.length;
+    engines.forEach(fn => fn().then(v => { if (v) resolve(v); else if (--pending === 0) resolve(null); },
+      () => { if (--pending === 0) resolve(null); }));
+  });
+  if (winner) return jsonResponse(origin, 200, { url: winner });
   return errorResponse(origin, 404, "no_url", "所有引擎都拿不到播放链接");
 }
 
