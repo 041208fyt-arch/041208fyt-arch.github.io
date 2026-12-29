@@ -1,6 +1,6 @@
 // App shell: fresh HTML when online, fast cached assets/data after first use.
 const CACHE_PREFIX = "my-music-shell-";
-const CACHE = CACHE_PREFIX + "v99";
+const CACHE = CACHE_PREFIX + "v100";
 const SHELL = ["./index.html", "./manifest.json", "./icon.svg", "./musicfree-plugin-runtime.js", "./musicfree-plugin-worker.js"];
 
 self.addEventListener("install", (event) => {
@@ -40,7 +40,7 @@ self.addEventListener("fetch", (event) => {
       const cache = await caches.open(CACHE);
       try {
         const response = await fetch(request, { cache: "no-cache" });
-        if (response.ok) await cache.put(request, response.clone());
+        if (response.ok&&!response.redirected) await cache.put(request, response.clone());
         return response;
       } catch (error) {
         const cached = await cache.match(request);
@@ -75,7 +75,7 @@ self.addEventListener("fetch", (event) => {
     : fetch(request);
 
   const cacheUpdate = network.then((response) => {
-    if (response.ok) {
+    if (response.ok&&!response.redirected) {
       return cachePromise.then((cache) => cache.put(request, response.clone()));
     }
   }).catch(() => undefined);
