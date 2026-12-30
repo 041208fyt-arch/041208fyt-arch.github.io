@@ -92,8 +92,8 @@ textarea.pill-input{border-radius:16px;resize:vertical;min-height:84px;line-heig
 body.paused .bars i{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.bars i{animation:none;transform:scaleY(.48)}}
 /* playlist view */
-#view-playlist{padding-left:0;padding-right:0}
-.pl-head{padding:calc(var(--safe-t) + 10px) 16px 18px;background:linear-gradient(180deg,var(--plgrad,#3a3a3a),#121212 92%)}
+#view-playlist{padding-top:0;padding-left:0;padding-right:0}
+.pl-head{padding:calc(var(--safe-t) + 4px) 16px 18px;background:linear-gradient(180deg,var(--plgrad,#3a3a3a),#121212 92%)}
 .back-btn{width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.55);display:grid;place-items:center;font-size:20px;margin-bottom:14px}
 .pl-head img.cover,.pl-head .nocover{width:190px;height:190px;border-radius:6px;object-fit:cover;margin:0 auto;box-shadow:var(--shadow);background:linear-gradient(135deg,#450af5,#8e8ee5)}
 .pl-head h1{font-size:26px;font-weight:700;margin:18px 0 6px;line-height:1.2}
@@ -490,12 +490,11 @@ img{transition:opacity .25s}
 /* Spotify-style playlist find */
 .pl-sticky-search{
   position:sticky;top:env(safe-area-inset-top,0px);z-index:28;
-  display:flex;flex-direction:column;gap:11px;
-  padding:8px 14px 12px;margin:0 0 5px;
-  background:rgba(18,18,18,.94);border-bottom:1px solid rgba(255,255,255,.055);
+  display:flex;align-items:center;
+  padding:10px 16px 12px;margin:0 0 5px;
+  background:rgba(18,18,18,.96);border-bottom:1px solid rgba(255,255,255,.055);
   backdrop-filter:blur(22px) saturate(1.35);-webkit-backdrop-filter:blur(22px) saturate(1.35)
 }
-.pl-sticky-search .pl-sticky-back{margin:0;width:38px;height:38px;flex:none}
 .pl-search-trigger{
   display:flex;align-items:center;gap:12px;width:100%;height:48px;padding:0 14px;
   border-radius:9px;background:rgba(255,255,255,.14);color:rgba(255,255,255,.78);
@@ -3814,7 +3813,6 @@ async function openPlaylist(id){closePlaylistSearch();const _p=S.playlists.find(
       </div>
     </div>
     ${p.tracks.length?`<div class="pl-sticky-search" id="pl-sticky-search">
-      <button class="back-btn pl-sticky-back" id="pl-sticky-back" type="button" aria-label="返回">‹</button>
       <button class="pl-search-trigger" id="pl-search-open" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
         <span>在此歌单中查找</span>
@@ -3852,8 +3850,6 @@ async function openPlaylist(id){closePlaylistSearch();const _p=S.playlists.find(
       {label:"删除歌单",danger:true,fn:()=>{
         S.playlists=S.playlists.filter(x=>x.id!==p.id);save();renderPlaylists();showView("home");toast("歌单已删除")}}]));
   if(p.tracks.length){
-    const stickyBack=$("#pl-sticky-back");
-    if(stickyBack)stickyBack.onclick=()=>showView(curView==="playlist"?"home":curView);
     const searchOpen=$("#pl-search-open");
     if(searchOpen)searchOpen.onclick=()=>openPlaylistSearch(p);
     const search=$("#pl-search");
