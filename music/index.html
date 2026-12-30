@@ -3634,19 +3634,18 @@ function renderPlaylistTrackList(p,query=""){
   if(playlistChunkObserver)playlistChunkObserver.disconnect();
   const normalized=String(query||"").trim().toLocaleLowerCase();
   const orderedTracks=sortedPlaylistTracks(p);
-  const tracks=orderedTracks.filter(t=>{
-    const haystack=[t.title,t.artist,t.album,t.sourceLabel].filter(Boolean).join(" ").toLocaleLowerCase();
+  // Search only filters visible row indexes. The queue source remains the full playlist.
+  const indices=orderedTracks.map((track,index)=>({track,index})).filter(entry=>{
+    const haystack=[entry.track.title,entry.track.artist,entry.track.album,entry.track.sourceLabel]
+      .filter(Boolean).join(" ").toLocaleLowerCase();
     return !normalized||haystack.includes(normalized);
-  });
-  const indices=tracks.map((_,index)=>index);
-  const status=$("#pl-search-status");
-  if(status)status.textContent=normalized?"找到 "+indices.length+" 首歌曲":"共 "+p.tracks.length+" 首歌曲";
+  }).map(entry=>entry.index);
   root.innerHTML="";
   if(!indices.length){
     root.innerHTML='<div class="empty"><div class="big">没有找到这首歌</div><p>试试歌曲名或歌手名的其他关键词。</p></div>';
     playlistChunkState=null;return;
   }
-  const state={id:p.id,tracks,indices,name:p.name,container:root,rendered:0};
+  const state={id:p.id,tracks:orderedTracks,indices,name:p.name,container:root,rendered:0};
   playlistChunkState=state;
   appendPlaylistChunk(state);
 }
