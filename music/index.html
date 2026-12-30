@@ -563,6 +563,10 @@ img{transition:opacity .25s}
 .pl-head .pl-search-trigger{height:44px;border-radius:6px;background:rgba(255,255,255,.18);color:rgba(255,255,255,.85);font-size:15px}
 .pl-head img.cover,.pl-head .nocover{width:224px;height:224px;display:block}
 .pl-head h1{margin-top:22px}
+
+/* search hidden until pull-down, like Spotify */
+.pl-head .pl-sticky-search{max-height:0;opacity:0;overflow:hidden;margin:0;transition:max-height .32s ease,opacity .25s ease,margin .32s ease}
+.pl-head .pl-sticky-search.revealed{max-height:70px;opacity:1;margin-bottom:26px}
 </style>
 </head>
 <body class="paused">
@@ -3858,6 +3862,20 @@ async function openPlaylist(id){closePlaylistSearch();const _p=S.playlists.find(
       {label:"删除歌单",danger:true,fn:()=>{
         S.playlists=S.playlists.filter(x=>x.id!==p.id);save();renderPlaylists();showView("home");toast("歌单已删除")}}]));
   if(p.tracks.length){
+    const stickySearch=$("#pl-sticky-search");
+    const view=$("#view-playlist");
+    if(stickySearch&&view&&!view.dataset.pullBound){
+      view.dataset.pullBound="1";
+      let startY=null;
+      view.addEventListener("touchstart",e=>{startY=e.touches[0].clientY},{passive:true});
+      view.addEventListener("touchmove",e=>{
+        const bar=$("#pl-sticky-search");
+        if(startY===null||!bar||bar.classList.contains("revealed"))return;
+        const dy=e.touches[0].clientY-startY;
+        if(window.scrollY<=2&&dy>56)bar.classList.add("revealed");
+      },{passive:true});
+      view.addEventListener("touchend",()=>{startY=null},{passive:true});
+    }
     const searchOpen=$("#pl-search-open");
     if(searchOpen)searchOpen.onclick=()=>openPlaylistSearch(p);
     const search=$("#pl-search");
