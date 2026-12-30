@@ -3770,11 +3770,29 @@ async function openPlaylist(id){const _p=S.playlists.find(x=>x.id===id);if(_p){_
       <div class="pl-actions">
         <button class="icon-btn ${S.shuffle?"on":""}" id="pl-shuffle" title="随机播放"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c4.5 0 6 10 10.5 10H21"/><path d="M18 14l3 3-3 3"/><path d="M3 17h3.5c1.8 0 3-1.6 4.2-3.6"/><path d="M13.3 10.6C14.5 8.6 15.7 7 17.5 7H21"/><path d="M18 4l3 3-3 3"/></svg></button>
         ${!p.fav&&id!==RECENT_ID?`<button class="icon-btn" id="pl-menu"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>`:""}
+        <button id="pl-sort-btn" class="pl-sort-btn" type="button" aria-label="排序歌曲"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M7 12h13M10 18h10"/><path d="m4 10 0 8m-3-3 3 3 3-3"/></svg><span class="sort-current">${playlistSortLabel(id)}</span></button>
         <button class="play-big" id="pl-play">${ICON.play}</button>
       </div>
     </div>
-    ${p.tracks.length?"<div class=\"pl-tools-row\"><div class=\"pl-search-wrap\"><svg class=\"pl-search-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><circle cx=\"10.8\" cy=\"10.8\" r=\"6.8\"/><path d=\"m16 16 4.5 4.5\"/></svg><input id=\"pl-search\" type=\"search\" value=\""+esc(playlistSearchTerm)+"\" placeholder=\"在此歌单中搜索歌曲或歌手\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"><button id=\"pl-search-clear\" type=\"button\" aria-label=\"清空搜索\">×</button></div><button id=\"pl-sort-btn\" class=\"pl-sort-btn\" type=\"button\" aria-label=\"排序歌曲\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M4 6h16M7 12h13M10 18h10\"/><path d=\"m4 10 0 8m-3-3 3 3 3-3\"/></svg><span class=\"sort-current\">"+playlistSortLabel(id)+"</span></button></div><div id=\"pl-search-status\"></div>":""}
-    <div id="pl-tracks">${p.tracks.length? "" : `<div class="empty"><div class="big">这里还是空的</div><p>${p.fav?"点歌曲旁边的爱心，就会收藏到这里。":""}</p></div>`}</div>`;
+    ${p.tracks.length?`<div class="pl-sticky-search" id="pl-sticky-search">
+      <button class="back-btn pl-sticky-back" id="pl-sticky-back" type="button" aria-label="返回">‹</button>
+      <button class="pl-search-trigger" id="pl-search-open" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
+        <span>在此歌单中查找</span>
+      </button>
+    </div>`:""}
+    <div id="pl-tracks">${p.tracks.length? "" : `<div class="empty"><div class="big">这里还是空的</div><p>${p.fav?"点歌曲旁边的爱心，就会收藏到这里。":""}</p></div>`}</div>
+    ${p.tracks.length?`    <div id="pl-search-overlay" class="pl-search-overlay" hidden>
+      <div class="pl-search-top">
+        <label class="pl-search-field">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
+          <input id="pl-search" type="search" value="${esc(playlistSearchTerm)}" placeholder="搜索歌曲或艺人" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button id="pl-search-clear" type="button" aria-label="清空搜索">×</button>
+        </label>
+        <button id="pl-search-close" type="button" aria-label="关闭搜索">×</button>
+      </div>
+      <div id="pl-search-results" class="pl-search-results"></div>
+    </div>`:""}`;
   showView("playlist");
   $("#pl-back").onclick=()=>showView(curView==="playlist"?"home":curView);
   $("#pl-play").onclick=()=>{
