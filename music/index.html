@@ -3583,24 +3583,28 @@ function placeholderArt(t){
     "%3Crect width='200' height='200' fill='url(%23g)'/%3E"+
     "%3Ctext x='100' y='128' font-size='84' font-family='sans-serif' font-weight='700' fill='white' text-anchor='middle'%3E"+ch+"%3C/text%3E%3C/svg%3E";
 }
-function trackRow(t,i,ctx){
+function trackRow(t,i,ctx,rowClass=""){
   const playing=currentTrack&&trackKey(currentTrack)===trackKey(t);
-  return `<div class="track ${playing?"playing":""}" data-ctx="${ctx}" data-i="${i}" data-key="${esc(trackKey(t))}">
+  const extraClass=rowClass?" "+rowClass:"";
+  const sourceSuffix=rowClass==="pl-search-result"?"":(t.sourceLabel?" · "+esc(t.sourceLabel):"");
+  return `<div class="track ${playing?"playing":""}${extraClass}" data-ctx="${ctx}" data-i="${i}" data-key="${esc(trackKey(t))}">
     ${coverImg(t)}
-    <div class="meta"><div class="tt">${esc(t.title)}</div><div class="ta">${esc(t.artist||"未知歌手")}${t.sourceLabel?" · "+esc(t.sourceLabel):""}</div></div>
+    <div class="meta"><div class="tt">${esc(t.title)}</div><div class="ta">${esc(t.artist||"未知歌手")}${sourceSuffix}</div></div>
     ${isFav(t)?'<span class="fav-mark" aria-label="已喜欢">♥</span>':""}
     <span class="bars"><i></i><i></i><i></i></span>
     <span class="dur">${t.durationMs?fmtDur(t.durationMs):""}</span>
-    <button class="more" data-more="${ctx}:${i}">···</button></div>`;
+    <button class="more" data-more="${ctx}:${i}" aria-label="更多选项">···</button></div>`;
 }
-function bindTrackRows(container,tracks,from,onlyRows=null){
+function bindTrackRows(container,tracks,from,onlyRows=null,onTrackSelect=null){
   const rows=onlyRows?Array.from(onlyRows):Array.from(container.querySelectorAll(".track"));
   rows.forEach(row=>{
     if(row.dataset.bound==="1")return;
     row.dataset.bound="1";
     row.onclick=e=>{
       if(e.target.closest("[data-more]"))return;
-      startQueue(tracks,+row.dataset.i,from);
+      const index=+row.dataset.i;
+      if(typeof onTrackSelect==="function"){onTrackSelect(tracks[index],index);return}
+      startQueue(tracks,index,from);
     };
     let pressTimer=null;
     row.addEventListener("touchstart",()=>{pressTimer=setTimeout(
@@ -3719,6 +3723,41 @@ function renderPlaylistTrackList(p,query=""){
   playlistChunkState=state;
   appendPlaylistChunk(state);
 }
+function renderPlaylistSearchResults(p,query=""){
+  const root=$("#pl-search-results");if(!root)return;
+  const normalized=String(query||"").trim().toLocaleLowerCase();
+  const orderedTracks=sortedPlaylistTracks(p);
+  const matches=orderedTracks.map((track,index)=>({track,index})).filter(entry=>{
+    const haystack=[entry.track.title,entry.track.artist,entry.track.album,entry.track.sourceLabel]
+      .filter(Boolean).join(" ").toLocaleLowerCase();
+    return !normalized||haystack.includes(normalized);
+  });
+  if(!matches.length){
+    root.innerHTML='<div class="empty"><div class="big">没有找到匹配的歌曲</div><p>试试歌曲名或艺人名的其他关键词。</p></div>';
+    return;
+  }
+  root.innerHTML=matches.map(entry=>trackRow(entry.track,entry.index,"playlist","pl-search-result")).join("");
+  const rows=Array.from(root.querySelectorAll(".track"));
+  bindTrackRows(root,orderedTracks,p.name,rows,(_track,index)=>{
+    closePlaylistSearch();
+    startQueue(orderedTracks,index,p.name);
+  });
+  observeArtRows(rows,orderedTracks);
+}
+function openPlaylistSearch(p){
+  const overlay=$("#pl-search-overlay"),input=$("#pl-search");
+  if(!overlay||!input)return;
+  overlay.hidden=false;
+  const clear=$("#pl-search-clear");
+  if(clear)clear.classList.toggle("on",!!playlistSearchTerm);
+  renderPlaylistSearchResults(p,playlistSearchTerm);
+  requestAnimationFrame(()=>{input.focus();try{input.setSelectionRange(input.value.length,input.value.length)}catch(error){}});
+}
+function closePlaylistSearch(){
+  const overlay=$("#pl-search-overlay"),input=$("#pl-search");
+  if(input)input.blur();
+  if(overlay)overlay.hidden=true;
+}
 async function ensureSeedTracks(p){
   const expected=Number(p.trackCount)||0;
   if(!p.lazySeed||!p.tracksUrl||Array.isArray(p.tracks)&&p.tracks.length>=expected)return;
@@ -3734,7 +3773,7 @@ async function ensureSeedTracks(p){
   seedTrackPending.set(key,pending);
   try{return await pending}finally{if(seedTrackPending.get(key)===pending)seedTrackPending.delete(key)}
 }
-async function openPlaylist(id){const _p=S.playlists.find(x=>x.id===id);if(_p){_p.lastPlayed=Date.now();save()}
+async function openPlaylist(id){closePlaylistSearch();const _p=S.playlists.find(x=>x.id===id);if(_p){_p.lastPlayed=Date.now();save()}
   const p=getPlaylist(id);if(!p)return;
   if(curPlaylistId!==id)playlistSearchTerm="";
   curPlaylistId=id;
@@ -3813,22 +3852,28 @@ async function openPlaylist(id){const _p=S.playlists.find(x=>x.id===id);if(_p){_
       {label:"删除歌单",danger:true,fn:()=>{
         S.playlists=S.playlists.filter(x=>x.id!==p.id);save();renderPlaylists();showView("home");toast("歌单已删除")}}]));
   if(p.tracks.length){
+    const stickyBack=$("#pl-sticky-back");
+    if(stickyBack)stickyBack.onclick=()=>showView(curView==="playlist"?"home":curView);
+    const searchOpen=$("#pl-search-open");
+    if(searchOpen)searchOpen.onclick=()=>openPlaylistSearch(p);
     const search=$("#pl-search");
     const clear=$("#pl-search-clear");
+    const close=$("#pl-search-close");
     if(search){
+      search.value=playlistSearchTerm;
       const updateSearch=()=>{
         playlistSearchTerm=search.value||"";
         if(clear)clear.classList.toggle("on",!!playlistSearchTerm);
-        renderPlaylistTrackList(p,playlistSearchTerm);
+        renderPlaylistSearchResults(p,playlistSearchTerm);
       };
       search.addEventListener("input",updateSearch);
       search.addEventListener("keydown",event=>{
-        if(event.key==="Escape"&&search.value){search.value="";updateSearch()}
+        if(event.key==="Escape"){event.preventDefault();closePlaylistSearch()}
       });
       if(clear)clear.onclick=()=>{search.value="";updateSearch();search.focus()};
-      if(playlistSearchTerm&&clear)clear.classList.add("on");
     }
-    renderPlaylistTrackList(p,playlistSearchTerm);
+    if(close)close.onclick=()=>closePlaylistSearch();
+    renderPlaylistTrackList(p,"");
   }
   if(!p.fav&&!p.cover&&p.tracks.length)queueArt(p.tracks[0],art=>{
     p.cover=art;save();
@@ -3850,6 +3895,7 @@ async function reimport(p){
   finally{busy(null)}
 }
 function showView(name){
+  if(name!=="playlist")closePlaylistSearch();
   if(name!=="playlist"){
     curView=name;
     playlistOpenSeq++;
