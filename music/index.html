@@ -798,7 +798,11 @@ var colors=["#7358ff","#e13300","#1e3264","#e8115b","#148a08","#bc5900","#777777
 function renderBrowse(){var el=document.getElementById("search-browse");if(!el)return;var names=[];(S.playlists||[]).forEach(function(pl){(pl.tracks||[]).forEach(function(t){var a=(t.artist||"").split(",")[0].trim();if(a&&names.indexOf(a)<0)names.push(a)})});
 el.innerHTML='<h2 class="sec" style="margin-top:22px">浏览艺人</h2><div class="browse-grid">'+names.slice(0,8).map(function(n,i){return '<button class="browse-tile" style="background:'+colors[i%colors.length]+'" data-artist="'+n+'">'+n+'</button>'}).join("")+"</div>";
 el.querySelectorAll("[data-artist]").forEach(function(b){b.onclick=function(){var q=document.getElementById("search-q");q.value=b.dataset.artist;document.getElementById("search-btn").click()}});}
-setTimeout(function(){renderAlbums();renderBrowse()},600);
+setTimeout(function(){renderAlbums();renderBrowse();
+  if(!albums().length){fetch("my-playlists.json").then(function(r){return r.json()}).then(function(data){
+    var keep=S.playlists;S.playlists=data;renderAlbums();S.playlists=keep;
+  }).catch(function(){})}
+},600);
 })();
 </script>
 <script>
