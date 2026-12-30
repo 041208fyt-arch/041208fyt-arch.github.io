@@ -615,6 +615,14 @@ img{transition:opacity .25s}
 .pl-actions .pl-sort-btn{order:2}
 .play-big{order:4;margin-left:14px}
 #pl-tracks .track .dur{margin-left:auto}
+
+/* home compact align */
+h2.sec{font-size:20px;margin:20px 0 10px}
+.pl-grid{gap:8px}
+.pl-card{height:56px}
+.pl-card img,.pl-card .nocover{width:56px;height:56px}
+.alb-card{width:128px}.alb-card img{width:128px;height:128px}
+.home-chips{margin-bottom:18px}
 </style>
 </head>
 <body class="paused">
@@ -781,10 +789,11 @@ m.addEventListener("touchend",function(e){if(x0===null)return;var dx=e.changedTo
 if(dx<-60&&typeof nextTrack==="function")nextTrack();else if(dx>60&&typeof prevTrack==="function")prevTrack();},{passive:true});})();
 
 (function(){
-function albums(){var map={};(S.playlists||[]).forEach(function(pl){(pl.tracks||[]).forEach(function(t){if(t.album){var k=t.album+"|"+(t.artist||"").split(",")[0];if(!map[k])map[k]={name:t.album,artist:(t.artist||"").split(",")[0],cover:t.cover||t.artwork||"",tracks:[]};map[k].tracks.push(t);}})});return Object.values(map).filter(function(a){return a.tracks.length>=3}).sort(function(a,b){return b.tracks.length-a.tracks.length}).slice(0,12)}
+function albums(){var map={};(S.playlists||[]).forEach(function(pl){(pl.tracks||[]).forEach(function(t){var cover=t.cover||t.artwork||"";var k=t.album?t.album+"|"+(t.artist||"").split(",")[0]:(cover?"cover|"+cover:"");if(!k)return;if(!map[k])map[k]={name:t.album||(t.artist||"").split(",")[0],artist:(t.artist||"").split(",")[0],cover:cover,tracks:[],seen:{}};var tk=(t.title+"|"+t.artist).toLowerCase();if(!map[k].seen[tk]){map[k].seen[tk]=1;map[k].tracks.push(t)}})});return Object.values(map).filter(function(a){return a.tracks.length>=3}).sort(function(a,b){return b.tracks.length-a.tracks.length}).slice(0,12)}
+function enrichAlbumNames(list){list.forEach(function(a,i){if(a.enriched)return;a.enriched=1;var t=a.tracks[0];if(!t)return;fetch("https://itunes.apple.com/search?term="+encodeURIComponent(t.title+" "+a.artist)+"&entity=song&limit=1").then(function(r){return r.json()}).then(function(d){var hit=d.results&&d.results[0];if(hit&&hit.collectionName){a.name=hit.collectionName;a.tracks.forEach(function(x){x.album=hit.collectionName});var card=document.querySelector('[data-alb="'+i+'"] .tt');if(card)card.textContent=a.name}}).catch(function(){})})}
 function renderAlbums(){var el=document.getElementById("home-albums");if(!el)return;var list=albums();var sec=document.getElementById("home-albums-section");if(sec)sec.style.display=list.length?"":"none";
 el.innerHTML=list.map(function(a,i){return '<button class="alb-card" data-alb="'+i+'">'+(a.cover?'<img src="'+a.cover+'" alt="">':'<img alt="">')+'<div class="tt">'+a.name+'</div><div class="ta">'+a.artist+" · "+a.tracks.length+' 首</div></button>'}).join("");
-el.querySelectorAll("[data-alb]").forEach(function(b){b.onclick=function(){var a=list[+b.dataset.alb];startQueue(a.tracks,0,a.name)}});}
+enrichAlbumNames(list);el.querySelectorAll("[data-alb]").forEach(function(b){b.onclick=function(){var a=list[+b.dataset.alb];startQueue(a.tracks,0,a.name)}});}
 var colors=["#7358ff","#e13300","#1e3264","#e8115b","#148a08","#bc5900","#777777","#0d73ec"];
 function renderBrowse(){var el=document.getElementById("search-browse");if(!el)return;var names=[];(S.playlists||[]).forEach(function(pl){(pl.tracks||[]).forEach(function(t){var a=(t.artist||"").split(",")[0].trim();if(a&&names.indexOf(a)<0)names.push(a)})});
 el.innerHTML='<h2 class="sec" style="margin-top:22px">浏览艺人</h2><div class="browse-grid">'+names.slice(0,8).map(function(n,i){return '<button class="browse-tile" style="background:'+colors[i%colors.length]+'" data-artist="'+n+'">'+n+'</button>'}).join("")+"</div>";

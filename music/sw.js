@@ -1,6 +1,6 @@
 // App shell: fresh HTML when online, fast cached assets/data after first use.
 const CACHE_PREFIX = "my-music-shell-";
-const CACHE = CACHE_PREFIX + "v106";
+const CACHE = CACHE_PREFIX + "v107";
 const SHELL = ["./index.html", "./manifest.json", "./icon.svg", "./musicfree-plugin-runtime.js", "./musicfree-plugin-worker.js"];
 
 self.addEventListener("install", (event) => {
