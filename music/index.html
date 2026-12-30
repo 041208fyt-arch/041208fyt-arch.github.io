@@ -3494,7 +3494,7 @@ function openPlaylistSortMenu(p){
         const button=$("#pl-sort-btn");
         if(button)button.querySelector(".sort-current").textContent=playlistSortLabel(p.id);
         syncActiveQueueToPlaylistSort(p);
-        renderPlaylistTrackList(p,playlistSearchTerm);
+        renderPlaylistTrackList(p,"");
       }
     })));
 }
