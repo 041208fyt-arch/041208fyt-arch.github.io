@@ -2006,12 +2006,34 @@ function unlockAudio(){
   }
   for(const el of [audioEl,nextAudioEl]){
     if(!el)continue;
-    if(el===audioEl&&playMode==="audio"){
+    if(el===audioEl&&playMode==="audio"&&!el.paused){
       audioUnlockedEls.add(el);continue;
     }
     if(audioUnlockedEls.has(el)||audioUnlockPendingEls.has(el))continue;
-    /* Never destroy a real audio URL just to run the unlock probe. */
-    if(el.src&&!el.src.startsWith("blob:")&&!el.src.startsWith("data:"))continue;
+    if(el.src&&!el.src.startsWith("blob:")&&!el.src.startsWith("data:")){
+      /* Restored/paused element with a real URL: muted play+pause inside the
+         gesture unlocks it without destroying the source. Skipping this was
+         why the first click after reload resolved fine but never started. */
+      if(el!==audioEl||!el.paused)continue;
+      const oldMuted2=el.muted,oldVolume2=el.volume,oldTime=el.currentTime||0;
+      audioUnlockPendingEls.add(el);
+      try{
+        el.muted=true;el.volume=0;
+        Promise.resolve(el.play()).then(()=>{
+          audioUnlockedEls.add(el);
+          try{el.pause();el.currentTime=oldTime}catch(e){}
+        }).catch(error=>{
+          el.dataset.unlockError=(error&&error.name)||"play-rejected";
+        }).finally(()=>{
+          el.muted=oldMuted2;el.volume=oldVolume2;
+          audioUnlockPendingEls.delete(el);
+        });
+      }catch(error){
+        el.muted=oldMuted2;el.volume=oldVolume2;
+        audioUnlockPendingEls.delete(el);
+      }
+      continue;
+    }
     const oldMuted=el.muted,oldVolume=el.volume;
     audioUnlockPendingEls.add(el);
     try{
