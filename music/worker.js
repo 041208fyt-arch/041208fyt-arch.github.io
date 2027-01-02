@@ -917,8 +917,8 @@ async function handleNeteaseUrl(origin, url) {
     {
       source: "gdstudio",
       run: async () => {
-        const r = await fetch("https://music-api.gdstudio.xyz/api.php?types=url&id=" + id + "&source=netease",
-          { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(6000) });
+        const r = await fetch("https://music-api.gdstudio.xyz/api.php?types=url&id=" + id + "&source=netease&br=320",
+          { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(14000) });
         const d = await r.json().catch(() => null);
         return d && d.url ? d.url : null;
       }
@@ -933,10 +933,10 @@ async function handleNeteaseUrl(origin, url) {
       }
     },
     {
-      source: "qijieya",
+      source: "liveling",
       run: async () => {
-        const r = await fetch("https://api.qijieya.cn/meting/?server=netease&type=url&id=" + id,
-          { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(6000) });
+        const r = await fetch("https://meting.liveling.top/api?server=netease&type=url&id=" + id + "&quality=exhigh",
+          { headers: { "User-Agent": "Mozilla/5.0" }, redirect: "manual", signal: AbortSignal.timeout(10000) });
         const loc = r.headers.get("Location") || "";
         return loc.includes(".mp3") ? loc : null;
       }
@@ -948,11 +948,13 @@ async function handleNeteaseUrl(origin, url) {
     engines.forEach(engine => engine.run().then(async value => {
       if (!value) return done();
       try {
-        const h = await fetch(value, { headers: { "Range": "bytes=0-0" }, signal: AbortSignal.timeout(4000) });
-        const range = h.headers.get("Content-Range") || "";
-        const size = Number((range.split("/")[1] || "").trim()) || Number(h.headers.get("Content-Length")) || 0;
+        const h = await fetch(value, { method: "HEAD", signal: AbortSignal.timeout(4000) });
+        const size = Number(h.headers.get("Content-Length")) || 0;
         if (size && size < 1200000) return done();
-      } catch (e) {}
+        if (!size && engine.source === "injahow") return done();
+      } catch (e) {
+        if (engine.source === "injahow") return done();
+      }
       resolve({ url: value, source: engine.source });
     }, done));
   });
@@ -1031,13 +1033,13 @@ export default {
 
     try {
       if (url.pathname === "/netease-search") {
-        return await handleNeteaseSearch(origin, url);
+        return await withCache(ctx, origin, request, 300, () => handleNeteaseSearch(origin, url));
       }
       if (url.pathname === "/unblock") {
         return await handleUnblock(origin, url);
       }
       if (url.pathname === "/netease-url") {
-        return await handleNeteaseUrl(origin, url);
+        return await withCache(ctx, origin, request, 3600, () => handleNeteaseUrl(origin, url));
       }
       if (url.pathname === "/proxy") {
         return await handleProxy(origin, url, request);

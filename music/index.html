@@ -1625,7 +1625,7 @@ function renderMusicFreePluginList(){
     '</div>').join(""):'<p class="help">暂时没有安装 MusicFree 插件。</p>';
 }
 
-async function resolveMusicFreeMedia(track,signal){
+async function resolveMusicFreeMedia(track,signal,options={}){
   const platform=track.pluginPlatform;
   const item=track.pluginItem||{};
   const embedded=item.source&&typeof item.source==="object"?item.source:{};
@@ -1641,13 +1641,14 @@ async function resolveMusicFreeMedia(track,signal){
   if(!media){
     const srcId0=(item.extra&&(item.extra.url_id||item.extra.id))||item.id;
     const srcName0=item.extra&&item.extra.source;
-    if(srcName0==="netease"&&/^\d+$/.test(String(srcId0||""))){
+    if(!options.skipWorker&&srcName0==="netease"&&/^\d+$/.test(String(srcId0||""))){
       try{
-        const d=await workerGet("/netease-url?id="+srcId0,{signal,timeoutMs:9000});
+        const d=await workerGet("/netease-url?id="+srcId0,{signal,timeoutMs:16000});
         if(d&&d.url)media={url:d.url,source:d.source||"worker"};
       }catch(e){}
     }
   }
+  if(!media&&options.workerOnly)throw new Error("Worker 未拿到完整播放链接");
   if(!media){
     const plugin=MusicFreePluginRuntime.get(platform);
     let lastError=null;
@@ -1688,6 +1689,21 @@ async function resolveMusicFreeMedia(track,signal){
   const suffix=url.pathname.split(".").pop().toLowerCase();
   const codec=({mp3:"MP3",flac:"FLAC",m4a:"AAC",aac:"AAC",opus:"OPUS",ogg:"OGG",wav:"WAV",webm:"WEBM"})[suffix]||"音频";
   return{url:url.href,bitrate:0,codec:codec,container:suffix,source:media.source||"musicfree-plugin"};
+}
+
+async function resolveNetEaseChoices(choices,signal){
+  const attempts=(choices||[]).slice(0,3);
+  if(!attempts.length)throw new Error("没有可尝试的网易云版本");
+  try{
+    return await Promise.any(attempts.map(async attempt=>({
+      choice:attempt,
+      fmt:await resolveMusicFreeMedia(attempt,signal,{workerOnly:true})
+    })));
+  }catch(error){
+    if(signal&&signal.aborted)throw error;
+    const fmt=await resolveMusicFreeMedia(attempts[0],signal,{skipWorker:true});
+    return{choice:attempts[0],fmt};
+  }
 }
 
 function parseLyricsfileScalar(value){
@@ -2882,19 +2898,9 @@ async function prematchNextTrack(){
         }
       }
       if(!choices.length)throw new Error("没有找到歌名和主歌手都足够一致的网易云版本");
-      let choice=null,fmt=null,lastError=null;
-      for(const attempt of choices){
-        try{
-          fmt=await resolveMusicFreeMedia(attempt,signal);
-          if(mySeq!==prematchSeq||signal.aborted)return;
-          choice=attempt;
-          break;
-        }catch(error){
-          lastError=error;
-          if(mySeq!==prematchSeq||signal.aborted)return;
-        }
-      }
-      if(!fmt||!choice)throw lastError||new Error("网易云播放链接解析失败");
+      const resolved=await resolveNetEaseChoices(choices,signal);
+      if(mySeq!==prematchSeq||signal.aborted)return;
+      const choice=resolved.choice,fmt=resolved.fmt;
       S.match[key]=S.match[key]||{candidates:[],idx:0};
       S.match[key].pluginChoice=choice;
       save();
@@ -3040,24 +3046,18 @@ async function playAt(index,{fromHistory=false}={}){
       }
     }
     if(!fmt){
-      const attempts=[choice,...rankedChoices.filter(item=>item!==choice)].slice(0,4);
-      let lastError=null;
-      for(const attempt of attempts){
-        const resolveStarted=performance.now();
-        try{
-          fmt=await resolveMusicFreeMedia(attempt,controller.signal);
-          choice=attempt;
-          diagSteps.push({stage:"resolve",status:"ok",ms:Math.round(performance.now()-resolveStarted),
-            source:fmt.source||"unknown",candidateId:String(attempt.id||"")});
-          break;
-        }catch(error){
-          lastError=error;
-          diagSteps.push({stage:"resolve",status:"error",ms:Math.round(performance.now()-resolveStarted),
-            candidateId:String(attempt.id||""),error:String(error&&error.message||error)});
-          if(seq!==matchSeq||controller.signal.aborted)return;
-        }
+      const attempts=[choice,...rankedChoices.filter(item=>item!==choice)].slice(0,3);
+      const resolveStarted=performance.now();
+      try{
+        const resolved=await resolveNetEaseChoices(attempts,controller.signal);
+        fmt=resolved.fmt;choice=resolved.choice;
+        diagSteps.push({stage:"resolve",status:"ok",ms:Math.round(performance.now()-resolveStarted),
+          source:fmt.source||"unknown",candidateId:String(choice.id||"")});
+      }catch(error){
+        diagSteps.push({stage:"resolve",status:"error",ms:Math.round(performance.now()-resolveStarted),
+          error:String(error&&error.message||error)});
+        throw error;
       }
-      if(!fmt)throw lastError||new Error("网易云播放链接解析失败");
     }
     if(seq!==matchSeq||controller.signal.aborted)return;
     const key=trackKey(currentTrack);
