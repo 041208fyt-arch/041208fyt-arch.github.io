@@ -947,6 +947,9 @@ async function handleNeteaseUrl(origin, url) {
     const done = () => { if (--pending === 0) resolve(null); };
     engines.forEach(engine => engine.run().then(async value => {
       if (!value) return done();
+      if (engine.source === "liveling" || engine.source === "gdstudio") {
+        resolve({ url: value, source: engine.source }); return;
+      }
       try {
         const h = await fetch(value, { method: "HEAD", signal: AbortSignal.timeout(4000) });
         const size = Number(h.headers.get("Content-Length")) || 0;

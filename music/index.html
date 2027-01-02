@@ -2058,6 +2058,26 @@ function unlockAudio(){
   }
 }
 document.addEventListener("pointerdown",unlockAudio,{passive:true});
+function keepAudioAliveForGesture(){
+  /* iOS: an element that is already playing (even silent) may swap src and
+     keep playing after async matching; a paused element gets NotAllowedError.
+     Start a muted silent loop synchronously inside the tap, swap in startAudio. */
+  try{
+    if(!audioEl||audioUnlockedEls.has(audioEl)&&!audioEl.paused)return;
+    audioEl.muted=true;audioEl.volume=0;audioEl.loop=true;
+    audioEl.src=getSilentUnlockUrl();
+    audioEl.dataset.keepAlive="1";
+    Promise.resolve(audioEl.play()).then(()=>audioUnlockedEls.add(audioEl)).catch(()=>{});
+  }catch(e){}
+}
+function stopAudioKeepAlive(){
+  try{
+    if(audioEl&&audioEl.dataset.keepAlive){
+      delete audioEl.dataset.keepAlive;
+      audioEl.loop=false;audioEl.pause();
+    }
+  }catch(e){}
+}
 let queue=[],qIndex=-1,queueFrom="",playedSet=new Set(),history=[],shuffleOrder=[];
 function buildShuffleOrder(){shuffleOrder=queue.map((_,i)=>i).filter(i=>i!==qIndex);for(let i=shuffleOrder.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[shuffleOrder[i],shuffleOrder[j]]=[shuffleOrder[j],shuffleOrder[i]]}}
 let currentTrack=null,currentVideoId=null,seeking=false,sleepTimer=null,sleepEndsAt=0,activeMatchController=null;
@@ -2197,6 +2217,7 @@ function startAudio(fmt,id,startAt=0,preEl=null,preBuffered=false,preloadDiag=nu
   playMode="audio";currentVideoId=id;
   currentSwitchDiag=preloadDiag?{diag:preloadDiag,el:audioEl,startedAt:preloadDiag.cutoverStartedAt||Date.now()}:null;
   enforceNormalAudioPitch(audioEl,"startAudio");
+  audioEl.loop=false;delete audioEl.dataset.keepAlive;
   audioEl.muted=false;audioEl.volume=S.volume/100;
   if(preEl&&startAt===0&&audioEl.currentTime>0.05){
     try{audioEl.currentTime=0}catch(e){}
@@ -2982,6 +3003,7 @@ async function playAt(index,{fromHistory=false}={}){
   const controller=new AbortController();
   activeMatchController=controller;
   clearPlaybackWatchdog();pauseCurrent();playSeq++;playMode=null;currentVideoId=null;
+  keepAudioAliveForGesture();
   audioRetryPending=false;setPlayingUI(false);
   const seq=++matchSeq;
   qIndex=index;currentTrack=queue[index];
@@ -3112,7 +3134,7 @@ async function playAt(index,{fromHistory=false}={}){
       toast("网易云失败："+(error&&error.message||error)+"；已切换 YouTube",6000);
     }catch(backupError){
       if(seq!==matchSeq||controller.signal.aborted)return;
-      setTrackLoading(false);
+      setTrackLoading(false);stopAudioKeepAlive();
       finishPlaybackDiag("all-sources-failed",new Error((error&&error.message||"网易云失败")+" / "+(backupError&&backupError.message||"YouTube失败")));
       toast("网易云失败："+(error.message||"未知")+"；YouTube备用："+(backupError.message||"不可用"),8000);
     }
